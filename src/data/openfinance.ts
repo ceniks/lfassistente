@@ -240,9 +240,64 @@ export async function estadoDasConexoes(): Promise<ConexaoBancaria[]> {
  * autenticação em banco com MFA e não é instantânea. Serve para quando o
  * extrato estiver visivelmente atrasado — ver o CLI `extrato`.
  */
-export async function sincronizar(): Promise<number> {
-  const r = await chamar<{ results?: unknown[] }>("connections/sync", {});
-  return (r.results ?? []).length;
+export async function sincronizar(bancos?: string[]): Promise<number> {
+  const r = await chamar<{
+    results?: Array<{ synced?: boolean }>;
+    errors?: Array<{ id?: string; message?: string }>;
+  }>("connections/sync", bancos ? { items: bancos } : {});
+  /*
+   * Erro aqui vem dentro de uma resposta 200, em `errors`. Até 02/12 isso era
+   * ignorado e a sincronização era registrada como feita em 12s — quando na
+   * verdade o provedor tinha recusado (409: no máximo uma atualização por hora
+   * por conexão). Recusa agora sobe como erro.
+   */
+  for (const e of r.errors ?? []) {
+    console.error(`[openfinance] ${e.id ?? "conexão"} não sincronizou: ${(e.message ?? "").slice(0, 200)}`);
+  }
+  const feitas = (r.results ?? []).filter((x) => x.synced !== false).length;
+  if (!feitas && r.errors?.length) {
+    throw new Error(`nenhuma conexão sincronizou: ${(r.errors[0]?.message ?? "").slice(0, 160)}`);
+  }
+  return feitas;
+}
+
+/**
+ * O provedor (Pluggy) aceita no máximo uma atualização pedida por hora em cada
+ * conexão. Pedir antes disso volta 409 e não atualiza nada.
+ */
+export const INTERVALO_MINIMO_SINC_MS = 60 * 60_000;
+
+/**
+ * Atualiza a conta de vendas se o provedor já deixar; se não, diz quando deixa.
+ *
+ * É o que dá ritmo à conferência do grupo: o Pix só aparece depois de uma
+ * visita ao banco, e visita só pode haver uma por hora.
+ */
+export async function sincronizarContaDeVendas(): Promise<{
+  feito: boolean;
+  coletadoEm: string | null;
+  liberaEm: string | null;
+}> {
+  const conexao = (await estadoDasConexoes()).find((c) => /pagbank/i.test(c.banco));
+  if (!conexao) return { feito: false, coletadoEm: null, liberaEm: null };
+
+  const ultima = conexao.coletadoEm ? new Date(conexao.coletadoEm).getTime() : 0;
+  const libera = ultima + INTERVALO_MINIMO_SINC_MS + 30_000;
+  if (conexao.status === "UPDATING" || Date.now() < libera) {
+    return {
+      feito: false,
+      coletadoEm: conexao.coletadoEm,
+      liberaEm: new Date(Math.max(libera, Date.now())).toISOString(),
+    };
+  }
+  try {
+    await sincronizar([conexao.banco]);
+    const depois = (await estadoDasConexoes()).find((c) => c.banco === conexao.banco);
+    return { feito: true, coletadoEm: depois?.coletadoEm ?? null, liberaEm: null };
+  } catch (e) {
+    console.error("[openfinance] sincronização da conta de vendas falhou:", e);
+    return { feito: false, coletadoEm: conexao.coletadoEm, liberaEm: null };
+  }
 }
 
 /**

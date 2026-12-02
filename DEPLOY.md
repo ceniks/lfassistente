@@ -309,7 +309,8 @@ o assistente só responde quando é **marcado**, e de três jeitos:
 Respostas: ✅ caiu (com o nome de quem pagou e onde), ❌ não encontrado (Mercado
 Pago, Pagar.me e transações do PagBank são consultados na hora), ⏳ aguardando
 (Pix direto na conta: o Open Finance publica com atraso — o assistente
-confere de 10 em 10 minutos e responde citando a pergunta; em 1 hora sem o Pix,
+confere de 5 em 5 minutos — atualizando o extrato assim que o provedor
+deixa, uma vez por hora por conexão — e responde citando a pergunta; em 1 hora sem o Pix,
 responde "não apareceu em 1 hora" e segue conferindo calado por 48h, mandando
 um ✅ de atualização se o Pix aparecer depois), ⚠️ quando o mesmo pagamento já foi
 confirmado para outro pedido.

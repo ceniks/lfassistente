@@ -238,12 +238,13 @@ cron.schedule(
  * ------------------------------------------------------------------ *
  *
  * O Open Finance publica o Pix com atraso. A pergunta feita no grupo antes
- * disso fica guardada e é conferida de 10 em 10 minutos; a resposta sai no
+ * disso fica guardada e é conferida de 5 em 5 minutos, e o extrato é atualizado assim que o
+ * provedor deixa (uma vez por hora); a resposta sai no
  * grupo, citando a pergunta, assim que o Pix aparecer — e em no máximo uma
  * hora, com "não apareceu" se for o caso.
  */
 cron.schedule(
-  "*/10 * * * *",
+  "*/5 * * * *",
   async () => {
     const n = await reconferirPendentes().catch((e) => {
       console.error("[confirmacao] reconferência falhou:", e);

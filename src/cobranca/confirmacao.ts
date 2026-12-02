@@ -24,7 +24,7 @@ import { dirname } from "node:path";
 import { anexosDePedidos } from "../data/shopify.js";
 import { lerAnexo, lerArquivo, type Comprovante } from "../data/comprovantes.js";
 import { procurar, quandoBr } from "../data/conferencia-comprovantes.js";
-import { sincronizarComTeto, temOpenFinance } from "../data/openfinance.js";
+import { sincronizarContaDeVendas, temOpenFinance } from "../data/openfinance.js";
 import { baixarMidia, enviarTexto, type Citacao } from "../whatsapp/evolution.js";
 
 const ARQUIVO = process.env.CONFIRMACOES ?? "dados/confirmacoes-grupo.json";
@@ -39,8 +39,8 @@ export const PRAZO_RESPOSTA_MIN = 60;
 export const PRAZO_PIX_HORAS = 48;
 /** Teto de perguntas por dia — cada print lido é uma chamada ao modelo. */
 const MAX_POR_DIA = 60;
-/** Uma sincronização por rodada de 10 minutos, não uma por pergunta. */
-const INTERVALO_SINC_MS = 9 * 60_000;
+/** Olhar o estado da conexão a cada rodada basta; não a cada pergunta. */
+const INTERVALO_SINC_MS = 4 * 60_000;
 
 /* ------------------------------------------------------------------ *
  * Ler a pergunta
@@ -214,7 +214,10 @@ let ultimaSinc = 0;
 async function sincronizarSeFazTempo(): Promise<void> {
   if (Date.now() - ultimaSinc < INTERVALO_SINC_MS) return;
   ultimaSinc = Date.now();
-  await sincronizarComTeto().catch(() => false);
+  // Só sincroniza se já passou 1 hora da última visita ao banco — o provedor
+  // recusa antes disso. A rodada de 5 em 5 minutos pega a janela assim que abre.
+  const r = await sincronizarContaDeVendas().catch(() => null);
+  if (r?.feito) console.log(`[confirmacao] extrato atualizado (coletado em ${r.coletadoEm})`);
 }
 
 /** Pix direto na conta só aparece pelo Open Finance, que publica com atraso. */
@@ -290,7 +293,7 @@ export function linhaDoResultado(c: Comprovante, r: Resultado): string {
     case "aguardando":
       return (
         `⏳ ${valor} (comprovante de ${quandoBr(c.quando)}) ainda não aparece na conta. ` +
-        `Confiro de 10 em 10 minutos e respondo aqui em até 1 hora.`
+        `Confiro de novo a cada atualização do banco e respondo aqui em até 1 hora.`
       );
     case "nao-encontrado":
       return `❌ *Não encontrei* ${valor} de ${quandoBr(c.quando)}: ${r.nota}. Vale conferir com a cliente.`;
