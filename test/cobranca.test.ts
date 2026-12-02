@@ -199,3 +199,26 @@ describe("dia adiado", () => {
     expect(lerAdiada()).toBeNull();
   });
 });
+
+const { pixDeclarados, horaEmSaoPaulo } = await import("../src/cobranca/index.js");
+
+describe("Pix declarado espera o extrato", () => {
+  it("reconhece Pix pela situação ou pelo método declarado", () => {
+    const d = {
+      manual: {
+        vendas: [
+          { pedido: "#149913", situacao: "pix-direto", metodo: "pix" },
+          { pedido: "#2", situacao: "parcial", metodo: "pagar.me + pix" },
+          { pedido: "#149826", situacao: "sem-rastro", metodo: "manual" },
+        ],
+      },
+    } as never;
+    expect([...pixDeclarados(d)].sort()).toEqual(["#149913", "#2"]);
+  });
+
+  it("a hora é a de São Paulo, não a do servidor", () => {
+    // 13:02 UTC é 10:02 em São Paulo — a hora em que saiu a cobrança errada.
+    expect(horaEmSaoPaulo(new Date("2026-12-02T13:02:46Z"))).toBe(10);
+    expect(horaEmSaoPaulo(new Date("2026-12-02T20:00:00Z"))).toBe(17);
+  });
+});

@@ -16,7 +16,7 @@ import { config } from "../config.js";
 import { enviarTexto } from "../whatsapp/evolution.js";
 import type { DadosRelatorio } from "../relatorio/dados.js";
 import { montarCobranca } from "./mensagem.js";
-import { conciliar, marcarCobradas, type Pendencia } from "./pendencias.js";
+import { conciliar, emAberto, marcarCobradas, type Pendencia } from "./pendencias.js";
 import { adiar, lerAdiada, limparAdiada, MAX_TENTATIVAS } from "./adiada.js";
 import { responsaveisDePedidos } from "../data/shopify.js";
 
@@ -42,6 +42,28 @@ let ultima: UltimaCobranca | null = null;
 
 export function ultimaCobranca(): UltimaCobranca | null {
   return ultima;
+}
+
+/** Depois disto, Pix que não apareceu no extrato é cobrado. */
+export const HORA_LIMITE_PIX = 17;
+
+export function horaEmSaoPaulo(agora = new Date()): number {
+  return Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "America/Sao_Paulo",
+      hour: "2-digit",
+      hour12: false,
+    }).format(agora),
+  );
+}
+
+/** Pedidos que a atendente declarou como pagos por Pix. */
+export function pixDeclarados(d: ConferenciaParaCobranca): Set<string> {
+  return new Set(
+    (d.manual?.vendas ?? [])
+      .filter((v) => v.situacao === "pix-direto" || /pix/i.test(v.metodo))
+      .map((v) => v.pedido),
+  );
 }
 
 export function temGrupoDeAtendimento(): boolean {
@@ -147,6 +169,60 @@ export async function cobrarNoGrupo(
 
   try {
     const pendentes = pendenciasDoDia(d);
+    const pix = pixDeclarados(d);
+
+    /*
+     * As pendências dos dias anteriores são conferidas de novo.
+     *
+     * A conferência de cada dia só enxerga os pedidos daquele dia. Até aqui o
+     * livro tratava "não apareceu na conferência de hoje" como resolvido —
+     * e pendência de ontem nunca aparece na conferência de hoje. Resultado:
+     * todo pedido era cobrado uma vez e no dia seguinte saía como
+     * "✅ Resolvido" no grupo, pago ou não. Agora cada dia com pendência em
+     * aberto tem a sua conferência refeita, e só sai do livro o que de fato
+     * passou a ter contrapartida.
+     */
+    const abertos = emAberto().filter((p) => p.desde !== dia);
+    const diasAntigos = [...new Set(abertos.map((p) => p.desde))];
+    const { conferenciaParaCobranca } = await import("./conferencia.js");
+
+    for (const antigo of diasAntigos) {
+      const desseDia = abertos.filter((p) => p.desde === antigo);
+      const dd = await conferenciaParaCobranca(antigo).catch(() => null);
+
+      if (!dd || dd.contrapartida.extratoIncompleto) {
+        // Sem como conferir de novo: continua em aberto como estava. Dar
+        // por resolvido por falta de leitura é o erro que isto corrige.
+        pendentes.push(...desseDia.map(({ desde: _d, cobradaEm: _c, ...resto }) => resto));
+        continue;
+      }
+
+      const aindaAbertos = new Set(desseDia.map((p) => p.pedido));
+      pendentes.push(...pendenciasDoDia(dd).filter((p) => aindaAbertos.has(p.pedido)));
+      for (const pedido of pixDeclarados(dd)) pix.add(pedido);
+    }
+
+    /*
+     * Pix declarado espera o extrato até o fim da tarde.
+     *
+     * O Open Finance publica o Pix com atraso de horas. O #149913 (R$ 405,74)
+     * entrou às 12:29 de 01/12 e só apareceu no extrato à tarde de 02/12; a
+     * cobrança das 10h o acusou de não ter rastro com o comprovante anexado e
+     * o dinheiro na conta. O #149877 foi igual. Ausência num extrato atrasado
+     * não é prova de ausência: enquanto houver Pix declarado sem casar, a
+     * cobrança é adiada e refeita de hora em hora — e só sai depois das 17h
+     * com o que continuar sem contrapartida.
+     */
+    const aguardandoPix = pendentes.filter((p) => pix.has(p.pedido));
+    if (aguardandoPix.length && horaEmSaoPaulo() < HORA_LIMITE_PIX) {
+      adiar(dia, `aguardando o extrato confirmar ${aguardandoPix.length} Pix declarado(s)`);
+      return anotar({
+        enviada: false,
+        abertas: 0,
+        resolvidas: 0,
+        motivo: `${aguardandoPix.length} Pix declarado(s) ainda não apareceram no extrato — nova tentativa em 1h`,
+      });
+    }
 
     // Uma consulta só, e apenas para quem vai ser cobrado.
     const responsaveis = await responsaveisDePedidos(pendentes.map((p) => p.pedido)).catch(
@@ -164,6 +240,16 @@ export async function cobrarNoGrupo(
     if (!texto) {
       limparAdiada();
       return anotar({ enviada: false, abertas: 0, resolvidas: 0, motivo: "nada a cobrar" });
+    }
+
+    /*
+     * Ensaio: monta tudo, mostra no log e não manda. Existe para conferir uma
+     * mudança na regra contra os dados reais antes de ela falar no grupo —
+     * mensagem errada no grupo do atendimento não tem como ser desfeita.
+     */
+    if (process.env.COBRANCA_ENSAIO) {
+      console.log(`[cobranca] ENSAIO — não enviado:\n${texto}`);
+      return anotar({ enviada: false, abertas, resolvidas: m.resolvidas.length, motivo: "ensaio" });
     }
 
     await enviarTexto(grupo, texto);

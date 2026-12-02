@@ -20,7 +20,7 @@
  */
 
 /** Para onde o comprovante diz que o dinheiro foi. */
-import { transcreverImagem } from "../agent/redacao.js";
+import { transcreverImagem, transcreverPdf } from "../agent/redacao.js";
 
 export type Trilho =
   | "mercadopago"
@@ -266,9 +266,15 @@ export async function lerAnexo(
     if (!r.ok) return null;
     const bytes = Buffer.from(await r.arrayBuffer());
 
-    const texto = imagem
-      ? await transcreverImagem(bytes, imagem)
-      : await textoDePdf(bytes);
+    /*
+     * PDF primeiro pelo texto, que é de graça; se não sair texto nenhum, o
+     * PDF é uma foto embrulhada e vai para o modelo. Menos de 20 caracteres é
+     * o mesmo que vazio: sobra de cabeçalho, não comprovante.
+     */
+    let texto = imagem ? await transcreverImagem(bytes, imagem) : await textoDePdf(bytes);
+    if (!imagem && texto.replace(/\s+/g, "").length < 20) {
+      texto = await transcreverPdf(bytes);
+    }
     return lerComprovante(arquivo, texto, referencia);
   } catch {
     return null;

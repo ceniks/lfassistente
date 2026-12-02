@@ -141,3 +141,44 @@ export async function transcreverImagem(
     .join("\n")
     .trim();
 }
+
+/**
+ * Lê um PDF que é só imagem.
+ *
+ * Muito comprovante chega como PDF "impresso" a partir de um print — o
+ * arquivo é um PDF, mas por dentro é uma foto, sem uma letra de texto. O
+ * `pdfjs` devolve string vazia e o comprovante era tratado como inexistente:
+ * foi assim que o #149913, com o Pix anexado, saiu cobrado no grupo como
+ * pedido sem rastro.
+ *
+ * O modelo lê o PDF direto, sem precisar converter para imagem — o que
+ * evitaria instalar biblioteca de renderização no container só para isso.
+ */
+export async function transcreverPdf(pdf: Buffer): Promise<string> {
+  const r = await api().messages.create({
+    model: config().CLAUDE_MODEL,
+    max_tokens: 700,
+    system:
+      "Você transcreve comprovantes bancários. Devolva apenas o texto visível no documento, " +
+      "linha por linha, preservando valores, datas, horários, nomes e números exatamente " +
+      "como aparecem. Não resuma, não interprete, não acrescente nada.",
+    messages: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "document",
+            source: { type: "base64", media_type: "application/pdf", data: pdf.toString("base64") },
+          },
+          { type: "text", text: "Transcreva este comprovante." },
+        ],
+      },
+    ],
+  });
+
+  return r.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("\n")
+    .trim();
+}
