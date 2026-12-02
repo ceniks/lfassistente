@@ -29,3 +29,6 @@ holerites*/
 funcionarios*.csv
 dados/funcionarios.json
 _enviados.txt
+
+# scripts de diagnóstico temporários (.algo.ts) nunca vão para o repositório público
+/.*.ts
