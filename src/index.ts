@@ -237,12 +237,13 @@ cron.schedule(
  * "Esse Pix caiu?" que ficou esperando o banco
  * ------------------------------------------------------------------ *
  *
- * O Open Finance publica o Pix horas depois. A pergunta feita no grupo antes
- * disso fica guardada e é conferida de novo a cada hora; a resposta sai no
- * grupo, citando a pergunta, assim que o Pix aparecer.
+ * O Open Finance publica o Pix com atraso. A pergunta feita no grupo antes
+ * disso fica guardada e é conferida de 10 em 10 minutos; a resposta sai no
+ * grupo, citando a pergunta, assim que o Pix aparecer — e em no máximo uma
+ * hora, com "não apareceu" se for o caso.
  */
 cron.schedule(
-  c.VIGIA_CRON,
+  "*/10 * * * *",
   async () => {
     const n = await reconferirPendentes().catch((e) => {
       console.error("[confirmacao] reconferência falhou:", e);

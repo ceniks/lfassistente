@@ -308,9 +308,10 @@ o assistente só responde quando é **marcado**, e de três jeitos:
 
 Respostas: ✅ caiu (com o nome de quem pagou e onde), ❌ não encontrado (Mercado
 Pago, Pagar.me e transações do PagBank são consultados na hora), ⏳ aguardando
-(Pix direto na conta: o Open Finance publica com horas de atraso — o
-assistente confere de hora em hora e responde citando a pergunta; passadas 48h
-sem aparecer, responde "não caiu"), ⚠️ quando o mesmo pagamento já foi
+(Pix direto na conta: o Open Finance publica com atraso — o assistente
+confere de 10 em 10 minutos e responde citando a pergunta; em 1 hora sem o Pix,
+responde "não apareceu em 1 hora" e segue conferindo calado por 48h, mandando
+um ✅ de atualização se o Pix aparecer depois), ⚠️ quando o mesmo pagamento já foi
 confirmado para outro pedido.
 
 O registro fica em `dados/confirmacoes-grupo.json`; as que aguardam aparecem em

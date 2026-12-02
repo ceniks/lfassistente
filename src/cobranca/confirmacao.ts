@@ -29,12 +29,18 @@ import { baixarMidia, enviarTexto, type Citacao } from "../whatsapp/evolution.js
 
 const ARQUIVO = process.env.CONFIRMACOES ?? "dados/confirmacoes-grupo.json";
 
-/** Pix que não apareceu em 48h não vai aparecer: aí a resposta é "não caiu". */
+/**
+ * Quem perguntou tem resposta em no máximo uma hora. Se o Pix não apareceu
+ * até lá, a resposta é "não apareceu" — mas a conferência continua calada por
+ * mais 48h, porque o Open Finance já levou um dia para mostrar Pix que
+ * existia (#149913). Se aparecer depois, sai um ✅ de correção.
+ */
+export const PRAZO_RESPOSTA_MIN = 60;
 export const PRAZO_PIX_HORAS = 48;
 /** Teto de perguntas por dia — cada print lido é uma chamada ao modelo. */
 const MAX_POR_DIA = 60;
-/** Sincronizar o Open Finance é caro; uma vez a cada 20 minutos basta. */
-const INTERVALO_SINC_MS = 20 * 60_000;
+/** Uma sincronização por rodada de 10 minutos, não uma por pergunta. */
+const INTERVALO_SINC_MS = 9 * 60_000;
 
 /* ------------------------------------------------------------------ *
  * Ler a pergunta
@@ -163,6 +169,8 @@ export interface Pendente {
   comprovante: Comprovante;
   desde: string;
   tentativas: number;
+  /** Quando a resposta de "não apareceu em 1 hora" saiu. */
+  avisadoEm?: string;
 }
 
 interface Registro {
@@ -282,7 +290,7 @@ export function linhaDoResultado(c: Comprovante, r: Resultado): string {
     case "aguardando":
       return (
         `⏳ ${valor} (comprovante de ${quandoBr(c.quando)}) ainda não aparece na conta. ` +
-        `O banco mostra o Pix com algumas horas de atraso — confiro de hora em hora e respondo aqui assim que aparecer.`
+        `Confiro de 10 em 10 minutos e respondo aqui em até 1 hora.`
       );
     case "nao-encontrado":
       return `❌ *Não encontrei* ${valor} de ${quandoBr(c.quando)}: ${r.nota}. Vale conferir com a cliente.`;
@@ -292,6 +300,15 @@ export function linhaDoResultado(c: Comprovante, r: Resultado): string {
         `então não sei onde procurar. Manda um print que mostre quem recebeu.`
       );
   }
+}
+
+/** A resposta de quando a hora passou sem o Pix. Pura, para teste. */
+export function avisoDeUmaHora(pedido: string | null, c: Comprovante): string {
+  return (
+    (pedido ? `Pedido #${pedido}: ` : "") +
+    `❌ *Não apareceu na conta em 1 hora.* ${reais(c.valor)} (comprovante de ${quandoBr(c.quando)}). ` +
+    `Pode ser atraso do banco: confira no app antes de liberar. Se entrar depois, eu aviso aqui.`
+  );
 }
 
 export const ILEGIVEL =
@@ -394,7 +411,8 @@ export async function tratarPedidoDeConfirmacao(p: PedidoDeConfirmacao): Promise
  *
  * Responde na mesma conversa, citando a pergunta original — quem perguntou
  * recebe a notificação de resposta, e o grupo vê a pergunta e a resposta
- * juntas. Passadas 48 horas, a resposta é "não caiu".
+ * juntas. Em uma hora sem o Pix, a resposta é "não apareceu"; depois disso a
+ * conferência segue calada e só fala de novo se o Pix aparecer.
  */
 export async function reconferirPendentes(agora = new Date()): Promise<number> {
   const registro = ler();
@@ -413,7 +431,9 @@ export async function reconferirPendentes(agora = new Date()): Promise<number> {
       continue;
     }
 
-    const prefixo = p.pedido ? `Pedido #${p.pedido}: ` : "";
+    const prefixo =
+      (p.avisadoEm ? "Atualização — apareceu na conta: " : "") +
+      (p.pedido ? `Pedido #${p.pedido}: ` : "");
     if (r.estado === "caiu" || r.estado === "repetido") {
       await responder(p, prefixo + linhaDoResultado(c, r));
       if (r.estado === "caiu") {
@@ -428,14 +448,12 @@ export async function reconferirPendentes(agora = new Date()): Promise<number> {
       continue;
     }
 
-    const horas = (agora.getTime() - new Date(p.desde).getTime()) / 3_600_000;
-    if (horas >= PRAZO_PIX_HORAS) {
-      await responder(
-        p,
-        `${prefixo}❌ *Não caiu.* ${reais(c.valor)} (comprovante de ${quandoBr(c.quando)}) ` +
-          `continua sem aparecer na conta depois de ${PRAZO_PIX_HORAS} horas. Vale conferir com a cliente.`,
-      );
+    const minutos = (agora.getTime() - new Date(p.desde).getTime()) / 60_000;
+    if (minutos >= PRAZO_PIX_HORAS * 60) continue; // já respondido; desiste calado
+    if (minutos >= PRAZO_RESPOSTA_MIN && !p.avisadoEm) {
+      await responder(p, avisoDeUmaHora(p.pedido, c));
       respondidos++;
+      ficam.push({ ...p, tentativas: p.tentativas + 1, avisadoEm: agora.toISOString() });
       continue;
     }
     ficam.push({ ...p, tentativas: p.tentativas + 1 });

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.CONFIRMACOES = join(mkdtempSync(join(tmpdir(), "lf-conf-")), "c.json");
-const { lerPedido, linhaDoResultado } = await import("../src/cobranca/confirmacao.js");
+const await_import = await import("../src/cobranca/confirmacao.js");
+const { lerPedido, linhaDoResultado } = await_import;
 
 const G = "120363420444124026@g.us";
 const BOT = new Set(["5511991846835@s.whatsapp.net", "42752876245001@lid"]);
@@ -110,6 +111,17 @@ describe("resposta", () => {
   });
 
   it("aguardando promete voltar", () => {
-    expect(linhaDoResultado(c, { estado: "aguardando" })).toContain("confiro de hora em hora");
+    expect(linhaDoResultado(c, { estado: "aguardando" })).toContain("em até 1 hora");
+  });
+});
+
+describe("prazo de uma hora", () => {
+  it("o aviso de uma hora diz o valor e que avisa se entrar depois", () => {
+    const { avisoDeUmaHora } = await_import;
+    const l = avisoDeUmaHora("149913", c).replace(/ /g, " ");
+    expect(l).toContain("Pedido #149913");
+    expect(l).toContain("R$ 405,74");
+    expect(l).toContain("1 hora");
+    expect(l).toContain("aviso aqui");
   });
 });
