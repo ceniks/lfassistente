@@ -16,6 +16,7 @@ import { gerarBoletim } from "./relatorio/index.js";
 import { aquecerCacheDeReversas } from "./data/retorno.js";
 import { avisarPorEmail } from "./digest/alerta.js";
 import { cobrarNoGrupo, retomarCobrancaAdiada } from "./cobranca/index.js";
+import { reconferirPendentes } from "./cobranca/confirmacao.js";
 import {
   adiarBoletim,
   lerBoletimAdiado,
@@ -228,6 +229,26 @@ cron.schedule(
       return null;
     });
     if (r?.tentou) console.log(`[cobranca] reteste de ${r.dia}: ${r.motivo}`);
+  },
+  { timezone: c.TZ },
+);
+
+/* ------------------------------------------------------------------ *
+ * "Esse Pix caiu?" que ficou esperando o banco
+ * ------------------------------------------------------------------ *
+ *
+ * O Open Finance publica o Pix horas depois. A pergunta feita no grupo antes
+ * disso fica guardada e é conferida de novo a cada hora; a resposta sai no
+ * grupo, citando a pergunta, assim que o Pix aparecer.
+ */
+cron.schedule(
+  c.VIGIA_CRON,
+  async () => {
+    const n = await reconferirPendentes().catch((e) => {
+      console.error("[confirmacao] reconferência falhou:", e);
+      return 0;
+    });
+    if (n) console.log(`[confirmacao] ${n} resposta(s) enviadas no grupo`);
   },
   { timezone: c.TZ },
 );

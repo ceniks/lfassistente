@@ -296,6 +296,27 @@ Duas travas contra cobrar errado:
 
 O `/diag` mostra `integracoes.cobrancaNoGrupo` e a lista `pendencias`.
 
+## "Esse Pix caiu?" no grupo do atendimento
+
+Usa o mesmo `GRUPO_ATENDIMENTO` da cobrança; não há variável nova. No grupo,
+o assistente só responde quando é **marcado**, e de três jeitos:
+
+- print ou PDF do comprovante com a marcação na legenda;
+- respondendo à mensagem que tem o comprovante, marcando o assistente;
+- só o número do pedido (`@assistente 149913 caiu?`), quando o comprovante já
+  está anexado na linha do tempo do pedido na Shopify.
+
+Respostas: ✅ caiu (com o nome de quem pagou e onde), ❌ não encontrado (Mercado
+Pago, Pagar.me e transações do PagBank são consultados na hora), ⏳ aguardando
+(Pix direto na conta: o Open Finance publica com horas de atraso — o
+assistente confere de hora em hora e responde citando a pergunta; passadas 48h
+sem aparecer, responde "não caiu"), ⚠️ quando o mesmo pagamento já foi
+confirmado para outro pedido.
+
+O registro fica em `dados/confirmacoes-grupo.json`; as que aguardam aparecem em
+`/diag` como `confirmacoesAguardando`. Teto de 60 conferências por dia. Para
+testar sem mandar nada no grupo: `CONFIRMACAO_ENSAIO=1`.
+
 ## Quando o WhatsApp cai
 
 A instância já caiu duas vezes com `disconnectionReasonCode: 401` — 09/10 e

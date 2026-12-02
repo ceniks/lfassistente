@@ -30,16 +30,72 @@ async function post<T>(rota: string, corpo: unknown): Promise<T> {
 /** WhatsApp corta mensagem muito longa. O resumo cabe, mas resposta de conversa nem sempre. */
 const LIMITE = 4000;
 
-export async function enviarTexto(numero: string, texto: string): Promise<void> {
+/** A mensagem a que a resposta se refere, para sair como "respondendo a". */
+export interface Citacao {
+  id: string;
+  remoteJid: string;
+  participant?: string;
+}
+
+export async function enviarTexto(
+  numero: string,
+  texto: string,
+  citar?: Citacao,
+): Promise<void> {
   const instancia = exigir('EVOLUTION_INSTANCE');
 
-  for (const parte of fatiar(texto, LIMITE)) {
+  for (const [i, parte] of fatiar(texto, LIMITE).entries()) {
     await post(`/message/sendText/${instancia}`, {
       number: numero,
       text: parte,
       linkPreview: false,
+      // Só a primeira parte cita: é ela que diz a quem se responde.
+      ...(citar && i === 0
+        ? { quoted: { key: { ...citar, fromMe: false } } }
+        : {}),
     });
   }
+}
+
+async function get<T>(rota: string): Promise<T> {
+  const res = await fetch(`${exigir('EVOLUTION_URL')}${rota}`, {
+    headers: { apikey: exigir('EVOLUTION_API_KEY') },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`Evolution ${res.status} em ${rota}: ${await res.text()}`);
+  return (await res.json()) as T;
+}
+
+let idsEmCache: { grupo: string; ids: Set<string> } | null = null;
+
+/**
+ * Todos os jeitos de o assistente aparecer numa marcação dentro do grupo.
+ *
+ * Grupo novo do WhatsApp marca por LID, não por telefone: quem toca no nome
+ * do assistente manda `42752876245001@lid`, e o número 5511991846835 nem
+ * aparece. O LID não está em lugar nenhum da configuração — sai da lista de
+ * participantes, casando o telefone da instância. Fica em memória: muda só
+ * se o número mudar.
+ */
+export async function idsDoAssistente(grupo: string): Promise<Set<string>> {
+  if (idsEmCache?.grupo === grupo) return idsEmCache.ids;
+  const instancia = exigir('EVOLUTION_INSTANCE');
+
+  const lista = await get<Array<{ ownerJid?: string }> | { ownerJid?: string }>(
+    `/instance/fetchInstances?instanceName=${instancia}`,
+  );
+  const dono = (Array.isArray(lista) ? lista[0] : lista)?.ownerJid;
+  if (!dono) throw new Error('a Evolution não disse qual é o número da instância');
+
+  const ids = new Set<string>([dono]);
+  const r = await get<
+    { participants?: Array<{ id: string; phoneNumber?: string }> } | Array<{ id: string; phoneNumber?: string }>
+  >(`/group/participants/${instancia}?groupJid=${encodeURIComponent(grupo)}`);
+  const participantes = Array.isArray(r) ? r : (r.participants ?? []);
+  for (const p of participantes) if (p.phoneNumber === dono || p.id === dono) ids.add(p.id);
+
+  idsEmCache = { grupo, ids };
+  return ids;
 }
 
 export async function enviarDocumento(

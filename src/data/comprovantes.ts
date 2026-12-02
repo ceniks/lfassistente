@@ -264,8 +264,26 @@ export async function lerAnexo(
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
     if (!r.ok) return null;
-    const bytes = Buffer.from(await r.arrayBuffer());
+    return await lerArquivo(arquivo, Buffer.from(await r.arrayBuffer()), referencia);
+  } catch {
+    return null;
+  }
+}
 
+/**
+ * Lê um comprovante que já está em mãos — o que chega pelo WhatsApp não tem
+ * URL, vem em bytes da Evolution. O tipo sai da extensão do nome.
+ */
+export async function lerArquivo(
+  arquivo: string,
+  bytes: Buffer,
+  referencia?: string,
+): Promise<Comprovante | null> {
+  const extensao = arquivo.split(".").pop()?.toLowerCase() ?? "";
+  const imagem = TIPO_DE_IMAGEM[extensao];
+  if (extensao !== "pdf" && !imagem) return null;
+
+  try {
     /*
      * PDF primeiro pelo texto, que é de graça; se não sair texto nenhum, o
      * PDF é uma foto embrulhada e vai para o modelo. Menos de 20 caracteres é

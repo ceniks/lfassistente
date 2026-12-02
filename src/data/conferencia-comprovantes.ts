@@ -86,10 +86,28 @@ const emVolta = (dia: string) => {
  * exceção é o pagamento compartilhado, tratado em `conferirComprovantes`: lá o
  * lançamento é procurado **uma vez** para o grupo inteiro.
  */
-async function procurar(
+export interface Busca {
+  casou: boolean;
+  lancamento: string | null;
+  nota?: string;
+  /**
+   * O lançamento encontrado, em palavras: onde, quando e de quem. É o que vai
+   * para quem perguntou no grupo — "caiu" sem dizer onde não deixa ninguém
+   * conferir.
+   */
+  descricao?: string;
+}
+
+/** "2026-12-01T12:29:38.000-03:00" ou "2026-12-01 12:29:38" → "01/12 às 12:29". */
+export function quandoBr(iso: string): string {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  return m ? `${m[3]}/${m[2]} às ${m[4]}:${m[5]}` : iso;
+}
+
+export async function procurar(
   c: Comprovante,
   usados: Set<string>,
-): Promise<{ casou: boolean; lancamento: string | null; nota?: string }> {
+): Promise<Busca> {
   const naoAchou = (onde: string) => ({
     casou: false,
     lancamento: null,
@@ -103,7 +121,11 @@ async function procurar(
         .find((t) => !usados.has(t.codigo));
       if (achado) {
         usados.add(achado.codigo);
-        return { casou: true, lancamento: achado.codigo };
+        return {
+          casou: true,
+          lancamento: achado.codigo,
+          descricao: `pagamento ${achado.codigo} no Mercado Pago, em ${quandoBr(achado.data)}`,
+        };
       }
     }
     return naoAchou("Mercado Pago");
@@ -127,7 +149,11 @@ async function procurar(
           doDia.filter((t) => t.valeComoVenda && perto(t.bruto, c.valor)).find((t) => !usados.has(t.codigo));
         if (achado) {
           usados.add(achado.codigo);
-          return { casou: true, lancamento: achado.codigo };
+          return {
+            casou: true,
+            lancamento: achado.codigo,
+            descricao: `transação ${achado.codigo.slice(0, 8)}… no PagBank, em ${quandoBr(achado.data)}`,
+          };
         }
       }
     }
@@ -138,7 +164,14 @@ async function procurar(
         .find((e) => !usados.has(e.id));
       if (achado) {
         usados.add(achado.id);
-        return { casou: true, lancamento: achado.id };
+        return {
+          casou: true,
+          lancamento: achado.id,
+          // Sem a hora: o Open Finance entrega o horário três horas antes do
+          // real (Pix das 11:00 aparece às 08:00), e hora errada no grupo
+          // confunde mais do que ajuda. O nome de quem pagou é o que importa.
+          descricao: `Pix de ${achado.quem.replace(/^pix recebido\s*-\s*/i, "") || "remetente sem nome"}, na conta PagBank`,
+        };
       }
     }
     return naoAchou("PagBank/PagSeguro");
@@ -158,7 +191,11 @@ async function procurar(
         );
         if (achado && !usados.has(achado.codigo)) {
           usados.add(achado.codigo);
-          return { casou: true, lancamento: achado.codigo };
+          return {
+            casou: true,
+            lancamento: achado.codigo,
+            descricao: `link pago no PagBank em ${quandoBr(achado.data)}`,
+          };
         }
       }
       if (temPagarme()) {
@@ -167,7 +204,11 @@ async function procurar(
         );
         if (achado && !usados.has(achado.id)) {
           usados.add(achado.id);
-          return { casou: true, lancamento: achado.id };
+          return {
+            casou: true,
+            lancamento: achado.id,
+            descricao: `link pago na Pagar.me por ${achado.nome || "cliente sem nome"}`,
+          };
         }
       }
     }
@@ -199,7 +240,11 @@ async function procurar(
         .find((p) => !usados.has(p.id));
       if (achado) {
         usados.add(achado.id);
-        return { casou: true, lancamento: achado.id };
+        return {
+          casou: true,
+          lancamento: achado.id,
+          descricao: `pagamento na Pagar.me por ${achado.nome || "cliente sem nome"}`,
+        };
       }
     }
     return naoAchou("Pagar.me");

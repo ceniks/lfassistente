@@ -1,6 +1,11 @@
 import express, { type Request, type Response } from 'express';
 import { config, ehDono } from '../config.js';
-import { enviarTexto, enviarDocumento, estadoDaInstancia, baixarMidia } from './evolution.js';
+import { enviarTexto, enviarDocumento, estadoDaInstancia, baixarMidia, idsDoAssistente } from './evolution.js';
+import {
+  lerPedido,
+  pendentesDeConfirmacao,
+  tratarPedidoDeConfirmacao,
+} from '../cobranca/confirmacao.js';
 import { rotasDeRh } from '../rh/web.js';
 import { ehDeRepasse, jidsDeRepasse, repassar, temRepasse, ultimosRepasses } from './repasse.js';
 import { emAberto } from '../cobranca/pendencias.js';
@@ -135,6 +140,13 @@ export function criarApp() {
       // Os JIDs que o repasse reconhece. Não é segredo — é grupo — e sem ver a
       // lista um repasse vazio se confunde com JID escrito errado na variável.
       jidsDeRepasse: jidsDeRepasse(),
+      // "Esse Pix caiu?" que ainda esperam o banco publicar. Vazio é o normal.
+      confirmacoesAguardando: pendentesDeConfirmacao().map((p) => ({
+        pedido: p.pedido,
+        valor: p.comprovante.valor,
+        desde: p.desde,
+        tentativas: p.tentativas,
+      })),
     });
   });
 
@@ -223,6 +235,31 @@ async function tratar(req: Request): Promise<void> {
 
   const key = evento.data?.key;
   if (!key?.remoteJid || key.fromMe) return;
+
+  /*
+   * O grupo do atendimento, antes da allowlist.
+   *
+   * Lá ninguém conversa com o assistente: a única coisa que ele responde é
+   * "esse pagamento caiu?" com ele marcado. Qualquer outra mensagem do grupo
+   * para aqui, sem acordar o agente — o que mantém a regra de não responder
+   * a ninguém além dos donos para todo o resto.
+   */
+  const grupo = config().GRUPO_ATENDIMENTO;
+  if (grupo && key.remoteJid === grupo) {
+    if (key.id && vistos.has(key.id)) return;
+    if (key.id) vistos.add(key.id);
+    try {
+      const ids = await idsDoAssistente(grupo);
+      const pedido = lerPedido(evento.data as Record<string, unknown>, grupo, ids);
+      if (pedido) {
+        console.log(`[confirmacao] pergunta ${pedido.msg.id}: ${pedido.texto.slice(0, 80)}`);
+        await tratarPedidoDeConfirmacao(pedido);
+      }
+    } catch (e) {
+      console.error('[confirmacao] falhou:', e);
+    }
+    return;
+  }
 
   // A allowlist: só quem está no OWNER_PHONE conversa com o assistente.
   if (!ehDono(key.remoteJid)) {
