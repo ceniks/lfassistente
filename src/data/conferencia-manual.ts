@@ -105,6 +105,8 @@ export interface PedidoManual {
   chargeId: string | null;
   /** Observação quando o rastro existe mas não confirma o pagamento. */
   nota?: string;
+  /** Dia em que o pedido foi criado (São Paulo) — o pagamento pode ser desse dia. */
+  criadoEm?: string;
 }
 
 export interface ConferenciaManual {
@@ -240,6 +242,15 @@ export function cobrancasDoMesmoValor(
   );
 }
 
+const diaEmSaoPaulo = (iso: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(iso));
+
+function diasAntes(dia: string, n: number): string {
+  const d = new Date(`${dia}T12:00:00-03:00`);
+  d.setDate(d.getDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
 export async function conferirPagosAMao(
   dia: string,
 ): Promise<ConferenciaManual | null> {
@@ -265,7 +276,21 @@ export async function conferirPagosAMao(
       ? transacoesDoDia(dia)
       : Promise.resolve([] as TransacaoPagBank[]),
   ]);
-  const pagos = naPagarme.filter((p) => p.pago);
+  /*
+   * Pedido marcado como pago hoje mas criado dias antes: o pagamento costuma
+   * ser do dia da criação. O #151246 foi criado e pago na sexta, 05/12, e só
+   * marcado como pago na segunda — procurando só na segunda, o link de
+   * R$ 559,69 da Pagar.me não existia. Os dias anteriores entram na busca, até
+   * dez para trás, mas não na lista de órfãos: aquela é a conta do próprio dia.
+   */
+  const anteriores = [
+    ...new Set(manuais.map((p) => diaEmSaoPaulo(p.createdAt)).filter((d) => d < dia && d >= diasAntes(dia, 10))),
+  ];
+  const deAntes = (
+    await Promise.all(anteriores.map((d) => pedidosDoDia(d).catch(() => [] as PedidoPagarme[])))
+  ).flat();
+  const doDia = new Set(naPagarme.map((p) => p.id));
+  const pagos = [...naPagarme, ...deAntes].filter((p) => p.pago);
   const usados = new Set<string>();
 
   /**
@@ -520,7 +545,9 @@ export async function conferirPagosAMao(
     }
   }
 
-  const todos = manuais.map(conferir).sort((a, b) => b.valor - a.valor);
+  const todos = manuais
+    .map((p) => ({ ...conferir(p), criadoEm: diaEmSaoPaulo(p.createdAt) }))
+    .sort((a, b) => b.valor - a.valor);
   const vendas = todos.filter((x) => x.categoria === "venda");
   const outros = todos.filter((x) => x.categoria !== "venda");
   const recusadas = naPagarme.filter((p) => !p.pago);
@@ -538,7 +565,7 @@ export async function conferirPagosAMao(
       quantidade: recusadas.length,
       valor: recusadas.reduce((s, p) => s + p.valor, 0),
     },
-    orfaos: pagos.filter((c) => !usados.has(c.id)),
+    orfaos: pagos.filter((c) => !usados.has(c.id) && doDia.has(c.id)),
     taxa: await taxaDasCobrancas(
       vendas.filter((v) => v.chargeId).map((v) => v.chargeId as string),
     ),

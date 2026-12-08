@@ -87,8 +87,30 @@ export function conferirContrapartida(
    * avisa que a parte do Pix está incompleta — senão atraso do banco viraria
    * denúncia.
    */
+  /*
+   * Comprovante que achou parte do dinheiro: a divergência é o que falta, não
+   * o pedido inteiro. O #151246 tinha R$ 559,69 na Pagar.me e R$ 300 de Pix,
+   * os dois encontrados, e a cobrança acusou os R$ 873,31 como se nada
+   * tivesse entrado.
+   */
+  const emParte = new Map(
+    (comprovantes?.pedidos ?? [])
+      .filter((p) => !p.fecha && p.confirmado > 0.01)
+      .map((p) => [p.pedido, p]),
+  );
+
   for (const l of pix?.semContrapartida ?? []) {
     if (fechadosPorComprovante.has(l.pedido)) continue;
+    const parte = emParte.get(l.pedido);
+    if (parte) {
+      const falta = Math.round((parte.valor - parte.confirmado) * 100) / 100;
+      divergencias.push({
+        pedido: l.pedido,
+        valor: falta,
+        motivo: `comprovantes encontrados somam ${brl(parte.confirmado)}; faltam ${brl(falta)}`,
+      });
+      continue;
+    }
     divergencias.push({
       pedido: l.pedido,
       valor: l.valor,
@@ -125,6 +147,8 @@ export function conferirContrapartida(
     ...motivoDoExtrato(manual, pix),
   };
 }
+
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 /** "2026-09-27T09:45:13Z" -> "27/09 06:45" (hora de Brasília). */
 function quando(iso: string): string {

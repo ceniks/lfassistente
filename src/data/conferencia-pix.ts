@@ -151,7 +151,16 @@ export async function conferirPixDireto(
     ? coletadoAte >= new Date(`${dia}T23:59:59-03:00`).toISOString()
     : false;
 
-  const entradas = await entradasPix(diasEmVolta(dia, -1), diasEmVolta(dia, 1));
+  /*
+   * Do dia em que o pedido mais antigo foi criado até o dia seguinte ao
+   * conferido. O #151231 foi criado e pago por Pix na sexta, 05/12, e marcado
+   * como pago só na segunda: o Pix de R$ 470,23 estava na conta, dois dias
+   * antes da janela.
+   */
+  const inicio = manual.vendas
+    .map((v) => v.criadoEm ?? dia)
+    .reduce((a, b) => (b < a ? b : a), dia);
+  const entradas = await entradasPix(diasEmVolta(inicio, -1), diasEmVolta(dia, 1));
   const semExtrato = entradas.length === 0;
   const atualizadoAte =
     entradas.map((e) => e.quando).sort().at(-1) ?? null;
@@ -172,7 +181,10 @@ export async function conferirPixDireto(
   const resultado: PedidoComPix[] = [];
 
   for (const v of pendentes) {
-    const candidatos = entradas.filter((e) => Math.abs(e.valor - devido(v)) <= TOLERANCIA);
+    const desde = diasEmVolta(v.criadoEm ?? dia, -1);
+    const candidatos = entradas.filter(
+      (e) => e.dia >= desde && Math.abs(e.valor - devido(v)) <= TOLERANCIA,
+    );
     for (const c of candidatos) usados.set(c.id, [...(usados.get(c.id) ?? []), v.pedido]);
     resultado.push(montar(v, devido(v), candidatos));
   }

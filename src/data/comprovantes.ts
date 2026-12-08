@@ -40,6 +40,12 @@ export interface Comprovante {
   instituicao: string;
   /** Código da transação, quando o comprovante traz (links de pagamento). */
   codigo: string | null;
+  /**
+   * O outro banco que aparece no documento, quando aparecem dois — em geral o
+   * de quem pagou. Se o dinheiro não estiver no trilho principal, procura-se
+   * aqui antes de dizer "não encontrei".
+   */
+  alternativa?: Trilho;
 }
 
 /**
@@ -95,8 +101,9 @@ function dataDe(
   }
 
   // "01 out. 2026, 17:59:59" — Itaú.
+  // Também "5/dezembro/2026 às 16:58:55" — Mercado Pago.
   const extenso = texto.match(
-    /(\d{1,2})\s*(?:de\s*)?([a-zç]{3,})\.?\s*(?:de\s*)?(\d{4})(?:[,\s]*(?:às|as)?\s*(\d{2}:\d{2}(?::\d{2})?))?/i,
+    /(\d{1,2})\s*(?:de\s*|\/\s*)?([a-zç]{3,})\.?\s*(?:de\s*|\/\s*)?(\d{4})(?:[,\s]*(?:às|as)?\s*(\d{2}:\d{2}(?::\d{2})?))?/i,
   );
   if (extenso) {
     const [, dd, mes, aaaa, hora] = extenso;
@@ -167,12 +174,49 @@ function numeroBr(txt: string): number {
  * "PAGSEGURO INTERNET IP S.A.". O primeiro é gateway e se confere na API do
  * Mercado Pago; o segundo caiu na conta da empresa e se confere no extrato.
  */
-function trilhoDe(texto: string): { trilho: Trilho; instituicao: string } {
+const BANCOS: Array<[RegExp, Trilho, string]> = [
+  [/MERCADO\s*PAGO/, "mercadopago", "Mercado Pago"],
+  [/PAGSEGURO|PAGBANK/, "pagbank", "PagBank"],
+  [/PAGAR\.?\s?ME/, "pagarme", "Pagar.me"],
+];
+
+/** O banco que aparece primeiro no trecho. */
+function primeiroBanco(t: string): { trilho: Trilho; instituicao: string; i: number } | null {
+  let melhor: { trilho: Trilho; instituicao: string; i: number } | null = null;
+  for (const [re, trilho, instituicao] of BANCOS) {
+    const m = re.exec(t);
+    if (m && (!melhor || m.index < melhor.i)) melhor = { trilho, instituicao, i: m.index };
+  }
+  return melhor;
+}
+
+/** Como a L&F aparece como recebedora: "L&f Fashion", "Lf Fashion", "L & F FASHION LTDA". */
+const NOME_DA_LOJA = /L\s*&?\s*F\s+FASHION|L\s*&\s*F\b/g;
+
+function trilhoDe(texto: string): { trilho: Trilho; instituicao: string; alternativa?: Trilho } {
   const t = texto.toUpperCase();
 
-  if (/MERCADO\s*PAGO/.test(t)) return { trilho: "mercadopago", instituicao: "Mercado Pago" };
-  if (/PAGSEGURO|PAGBANK/.test(t)) return { trilho: "pagbank", instituicao: "PagBank" };
-  if (/PAGAR\.?\s?ME/.test(t)) return { trilho: "pagarme", instituicao: "Pagar.me" };
+  /*
+   * Destino é o banco que vem logo depois do nome da loja — não o primeiro
+   * banco do documento. O comprovante do Mercado Pago do #151231 começa com
+   * "mercado pago" no cabeçalho e na origem (de onde a cliente pagou), e só
+   * depois diz "Lf Fashion — PAGSEGURO INTERNET". Lido pelo primeiro nome, ia
+   * procurar no Mercado Pago um Pix que estava na conta do PagBank.
+   */
+  const presentes = BANCOS.filter(([re]) => re.test(t)).map(([, trilho]) => trilho);
+  for (const m of t.matchAll(NOME_DA_LOJA)) {
+    const b = primeiroBanco(t.slice(m.index ?? 0, (m.index ?? 0) + 220));
+    if (b) {
+      const alternativa = presentes.find((x) => x !== b.trilho);
+      return { trilho: b.trilho, instituicao: b.instituicao, ...(alternativa ? { alternativa } : {}) };
+    }
+  }
+
+  const b = primeiroBanco(t);
+  if (b) {
+    const alternativa = presentes.find((x) => x !== b.trilho);
+    return { trilho: b.trilho, instituicao: b.instituicao, ...(alternativa ? { alternativa } : {}) };
+  }
   // `pl_`, `ch_` e `or_` são os prefixos de link, cobrança e pedido na
   // Pagar.me. Onde eles aparecem, o adquirente está dito sem ser nomeado.
   if (/\b(?:PL|CH|OR)_[A-Z0-9]{10,}\b/.test(t)) {
@@ -207,6 +251,7 @@ export function lerComprovante(
   texto: string,
   referencia?: string,
 ): Comprovante | null {
+  texto = semSobrescrito(texto);
   const valores = [...texto.matchAll(/R\$\s*([\d.]+,\d{2})/g)].map((m) => numeroBr(m[1]));
   const data = dataDe(texto, referencia);
   if (!valores.length || !data) return null;
@@ -235,6 +280,20 @@ export function lerComprovante(
     codigo,
     ...trilhoDe(texto),
   };
+}
+
+const SOBRESCRITO = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+
+/**
+ * "R$ 470²³" → "R$ 470,23". O Mercado Pago escreve os centavos em
+ * sobrescrito, e a transcrição preserva — sem isto o valor não era lido e o
+ * comprovante inteiro virava ilegível.
+ */
+function semSobrescrito(texto: string): string {
+  return texto.replace(
+    /(\d)\s?([⁰¹²³⁴⁵⁶⁷⁸⁹]{2})(?![⁰¹²³⁴⁵⁶⁷⁸⁹])/g,
+    (_, d: string, c: string) => `${d},${[...c].map((x) => SOBRESCRITO.indexOf(x)).join("")}`,
+  );
 }
 
 const TIPO_DE_IMAGEM: Record<string, "image/jpeg" | "image/png" | "image/webp" | "image/gif"> = {

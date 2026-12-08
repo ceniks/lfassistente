@@ -98,13 +98,27 @@ export interface Busca {
   descricao?: string;
 }
 
-/** "2026-12-01T12:29:38.000-03:00" ou "2026-12-01 12:29:38" → "01/12 às 12:29". */
+/**
+ * "2026-12-01T12:29:38.000-03:00" ou "2026-12-01 12:29:38" → "01/12 às 12:29".
+ * Comprovante sem hora é guardado como 00:00:00 — aí sai só a data, porque
+ * "às 00:00" fez a atendente achar que o assistente não tinha lido o PDF.
+ */
 export function quandoBr(iso: string): string {
+  const dia = iso.match(/^\d{4}-(\d{2})-(\d{2})[T ]00:00:00/);
+  if (dia) return `${dia[2]}/${dia[1]}`;
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
   return m ? `${m[3]}/${m[2]} às ${m[4]}:${m[5]}` : iso;
 }
 
-export async function procurar(
+export async function procurar(c: Comprovante, usados: Set<string>): Promise<Busca> {
+  const principal = await procurarNoTrilho(c, usados);
+  if (principal.casou || !c.alternativa) return principal;
+  // Dois bancos no documento: o que não estava no primeiro pode estar no outro.
+  const outro = await procurarNoTrilho({ ...c, trilho: c.alternativa }, usados);
+  return outro.casou ? outro : principal;
+}
+
+async function procurarNoTrilho(
   c: Comprovante,
   usados: Set<string>,
 ): Promise<Busca> {
@@ -372,12 +386,33 @@ export async function conferirComprovantes(
         return s + (junto.length > 1 ? devido : c.valor);
       }, 0);
 
+    /*
+     * Pedido parcial: a Pagar.me já achou uma parte, e o comprovante dessa
+     * mesma parte costuma estar anexado junto com o do resto. Contar os dois
+     * seria contar o link duas vezes — foi o que fechou o #151246 (R$ 559,69
+     * no link + R$ 300 de Pix contra R$ 313,62 "devidos") quando faltavam
+     * R$ 13,62. No parcial a conta é contra o valor cheio: o que a Pagar.me
+     * achou, mais os comprovantes que não são essa mesma cobrança.
+     */
+    let valor = devido;
+    let total = confirmado;
+    if (v.situacao === "parcial" && v.encontrado > 0) {
+      const mesmaCobranca = (c: ComprovanteConferido) =>
+        c.casou &&
+        c.trilho === "pagarme" &&
+        ((v.codigo && c.codigo?.toUpperCase() === v.codigo.toUpperCase()) ||
+          perto(c.valor, v.encontrado));
+      const jaContada = lidos.some(mesmaCobranca);
+      valor = v.valor;
+      total = confirmado + (jaContada ? 0 : v.encontrado);
+    }
+
     pedidos.push({
       pedido: v.pedido,
-      valor: devido,
+      valor,
       comprovantes: lidos,
-      confirmado,
-      fecha: confirmado + TOLERANCIA >= devido,
+      confirmado: total,
+      fecha: total + TOLERANCIA >= valor,
       junto: [
         ...new Set(
           lidos.flatMap((c) =>
@@ -392,6 +427,8 @@ export async function conferirComprovantes(
     dia,
     pedidos,
     semComprovante,
-    confirmado: pedidos.filter((p) => p.fecha).reduce((s, p) => s + p.valor, 0),
+    confirmado: pedidos
+      .filter((p) => p.fecha)
+      .reduce((s, p) => s + devidoDe(pendentes.find((v) => v.pedido === p.pedido)!), 0),
   };
 }

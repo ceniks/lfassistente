@@ -101,3 +101,35 @@ describe("formatos que o leitor descartava", () => {
     expect(a.valor + b.valor).toBeCloseTo(339.62, 2);
   });
 });
+
+// Transcrição do print do Mercado Pago anexado no #151231: a cliente pagou de
+// uma conta Mercado Pago para a chave da loja, que cai no PagBank.
+const pixDoMercadoPagoParaAConta = `mercado pago
+Comprovante de Pix
+5/dezembro/2026 às 16:58:55.
+R$ 470²³
+Origem e destino
+ALDONIRA LOPES PUHL .-
+Mercado Pago
+CNPJ: 05.401.092/0001-35
+Lf Fashion
+PAGSEGURO INTERNET S.A.
+CNPJ: 36.682.719/0001-05`;
+
+describe("print do Mercado Pago (#151231)", () => {
+  it("lê centavos em sobrescrito e a data com o mês por extenso entre barras", () => {
+    const c = lerComprovante("x.jpg", pixDoMercadoPagoParaAConta)!;
+    expect(c.valor).toBe(470.23);
+    expect(c.quando).toBe("2026-12-05 16:58:55");
+  });
+
+  it("o destino é o banco depois do nome da loja, não o do cabeçalho", () => {
+    const c = lerComprovante("x.jpg", pixDoMercadoPagoParaAConta)!;
+    expect(c.trilho).toBe("pagbank");
+    expect(c.alternativa).toBe("mercadopago");
+  });
+
+  it("Pix para o Mercado Pago continua indo para o Mercado Pago", () => {
+    expect(lerComprovante("a.pdf", pixMercadoPago)!.trilho).toBe("mercadopago");
+  });
+});

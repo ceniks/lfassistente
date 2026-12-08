@@ -125,3 +125,11 @@ describe("prazo de uma hora", () => {
     expect(l).toContain("aviso aqui");
   });
 });
+
+describe("comprovante sem hora", () => {
+  it("mostra só a data, não 'às 00:00'", async () => {
+    const { quandoBr } = await import("../src/data/conferencia-comprovantes.js");
+    expect(quandoBr("2026-12-04 00:00:00")).toBe("04/12");
+    expect(quandoBr("2026-12-04 10:36:00")).toBe("04/12 às 10:36");
+  });
+});
