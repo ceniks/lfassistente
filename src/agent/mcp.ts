@@ -34,11 +34,13 @@ export function mcpServers() {
     };
   }
 
-  if (c.WMS_MCP_URL) {
+  // Só com token fixo: o acesso do WMS por OAuth vence em horas, e o agente
+  // recebe os cabeçalhos uma vez, na subida. A conferência usa o OAuth direto.
+  if (c.WMS_MCP_URL && c.WMS_TOKEN) {
     servers.wms = {
       type: 'http',
       url: c.WMS_MCP_URL,
-      headers: c.WMS_TOKEN ? { Authorization: `Bearer ${c.WMS_TOKEN}` } : {},
+      headers: { Authorization: `Bearer ${c.WMS_TOKEN}` },
     };
   }
 
