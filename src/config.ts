@@ -339,6 +339,9 @@ const schema = z.object({
   ATENDEPRO_TOKEN: opcional(z.string()),
   CORTEPRO_MCP_URL: opcional(url()),
   CORTEPRO_TOKEN: opcional(z.string()),
+  /** WMS (SwiftShip, no Lovable): pedidos, envios e rastreio dos Correios. */
+  WMS_MCP_URL: opcional(url()),
+  WMS_TOKEN: opcional(z.string()),
 
   // --- Troquecommerce ---
   /**

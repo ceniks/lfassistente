@@ -22,6 +22,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { admin, canceladoSemEnvio } from "../data/shopify.js";
+import { rastreioDoPedido, temWms, type RastreioDoPedido } from "../data/wms.js";
 
 const ARQUIVO = process.env.EXPLICACOES_DESCONTO ?? "dados/explicacoes-desconto.json";
 
@@ -46,6 +47,8 @@ export interface DescontoPersonalizado {
   tags: string[];
   /** As peças saíram 100% de graça: o que foi "pago" é só o frete. */
   cemPorCento: boolean;
+  /** O que a cobrança pergunta, quando há algo além de "qual o motivo?". */
+  nota?: string;
 }
 
 export type Veredito =
@@ -118,8 +121,13 @@ export function classificar(
     return { explicado: true, porque: "ação da loja" };
   }
 
-  // A observação já diz o motivo — inclusive "ao remetente": o Correios
-  // devolveu e a peça foi reenviada.
+  // "Ao remetente": o Correios devolveu e a peça foi reenviada. Explicado
+  // aqui, mas `conferirDescontos` confere no rastreio do pedido original.
+  if (/ao\s+remetente/i.test([d.observacao, ...d.titulos].join(" "))) {
+    return { explicado: true, porque: "ao remetente" };
+  }
+
+  // A observação já diz o motivo.
   if (MOTIVOS.test(d.observacao) || d.titulos.some((t) => MOTIVOS.test(t))) {
     return { explicado: true, porque: "motivo na observação" };
   }
@@ -252,6 +260,56 @@ export async function descontosDoDia(dia: string): Promise<DescontoPersonalizado
   return fora;
 }
 
+/** O número do pedido original citado no título ou na observação. */
+export function pedidoOriginal(d: DescontoPersonalizado): string | null {
+  const proprio = d.pedido.replace("#", "");
+  for (const m of [...d.titulos, d.observacao].join(" ").matchAll(/\b(1\d{5})\b/g)) {
+    if (m[1] !== proprio) return m[1];
+  }
+  return null;
+}
+
+const diaBr = (iso: string | null) =>
+  iso
+    ? new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" }).format(
+        new Date(iso),
+      )
+    : "?";
+
+/**
+ * "Ao remetente" conferido no rastreio. `null` quando o rastreio confirma a
+ * devolução — aí não há o que perguntar. Pura, para teste.
+ */
+export function notaDoAoRemetente(original: string | null, r: RastreioDoPedido | null): string | null {
+  if (!original) return "diz “ao remetente”, mas não diz qual é o pedido original — qual é?";
+  if (!r) return `não consegui ler o rastreio do pedido original #${original} — ele voltou mesmo ao remetente?`;
+  switch (r.destino) {
+    case "devolvido":
+    case "em_devolucao":
+      return null;
+    case "entregue":
+      return `o rastreio do pedido original #${original} (${r.codigo}) diz *entregue à cliente* em ${diaBr(r.quando)}, não ao remetente — por que o reenvio?`;
+    case "em_andamento":
+      return `o rastreio do pedido original #${original} ainda não mostra devolução (último: “${r.descricao}” em ${diaBr(r.quando)}) — por que o reenvio?`;
+    case "sem_rastreio":
+    case "nao_encontrado":
+      return `não há rastreio do pedido original #${original} no WMS (pode ser do contrato antigo) — confirmem que voltou ao remetente.`;
+  }
+}
+
+/** Reenvio sem motivo: o rastreio do original vai junto, para ajudar a responder. */
+export function notaDoReenvio(r: RastreioDoPedido): string {
+  const onde =
+    r.destino === "entregue"
+      ? `o original ${r.pedido} foi *entregue à cliente* em ${diaBr(r.quando)}`
+      : r.destino === "devolvido" || r.destino === "em_devolucao"
+        ? `o original ${r.pedido} voltou ao remetente (${diaBr(r.quando)})`
+        : r.destino === "em_andamento"
+          ? `o original ${r.pedido} está “${r.descricao}” desde ${diaBr(r.quando)}`
+          : `o original ${r.pedido} não tem rastreio no WMS`;
+  return `${onde} — qual o motivo do reenvio?`;
+}
+
 export interface DescontosDoDia {
   /** Os que ninguém explicou — vão para a cobrança. */
   semMotivo: DescontoPersonalizado[];
@@ -261,10 +319,26 @@ export interface DescontosDoDia {
 
 export async function conferirDescontos(dia: string): Promise<DescontosDoDia> {
   const todos = await descontosDoDia(dia);
-  // O token da loja não tem acesso à lista de cupons; o formato decide.
-  const semMotivo = todos.filter(
-    (d) => !classificar(d, pareceCupom, explicacaoDe(d.pedido)).explicado,
-  );
+  const semMotivo: DescontoPersonalizado[] = [];
+  for (const d of todos) {
+    // O token da loja não tem acesso à lista de cupons; o formato decide.
+    const v = classificar(d, pareceCupom, explicacaoDe(d.pedido));
+    const original = pedidoOriginal(d);
+    const rastreio =
+      temWms() && original && (!v.explicado || v.porque === "ao remetente")
+        ? await rastreioDoPedido(original).catch(() => null)
+        : null;
+
+    if (v.explicado && v.porque === "ao remetente") {
+      // Sem WMS, ou sem como ler o rastreio, vale a observação.
+      if (!temWms()) continue;
+      const nota = notaDoAoRemetente(original, rastreio);
+      if (nota) semMotivo.push({ ...d, nota });
+      continue;
+    }
+    if (v.explicado) continue;
+    semMotivo.push(rastreio ? { ...d, nota: notaDoReenvio(rastreio) } : d);
+  }
   return {
     semMotivo: dia >= DESCONTO_DESDE ? semMotivo : [],
     cemPorCento: new Set(todos.filter((d) => d.cemPorCento).map((d) => d.pedido)),

@@ -34,6 +34,14 @@ export function mcpServers() {
     };
   }
 
+  if (c.WMS_MCP_URL) {
+    servers.wms = {
+      type: 'http',
+      url: c.WMS_MCP_URL,
+      headers: c.WMS_TOKEN ? { Authorization: `Bearer ${c.WMS_TOKEN}` } : {},
+    };
+  }
+
   // Wrapper local: expõe vendas, tráfego e top de produtos já agregados.
   servers.loja = {
     command: 'node',
@@ -54,5 +62,9 @@ export function mcpServers() {
 export const allowedTools = [
   'mcp__atendepro__*',
   'mcp__cortepro__*',
+  // Do WMS só pedido e resumo: a leitura livre de tabelas alcança a de
+  // configurações, que guarda as credenciais dos Correios.
+  'mcp__wms__get_order',
+  'mcp__wms__wms_summary',
   'mcp__loja__*',
 ];

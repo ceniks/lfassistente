@@ -151,7 +151,7 @@ export function comDescontos(pagamentos: Nova[], desc: DescontosDoDia | null): N
       pedido: d.pedido,
       tipo: "desconto",
       valor: d.valor,
-      motivo: `desconto personalizado${texto ? ` “${texto}”` : ""} — qual o motivo?`,
+      motivo: `desconto personalizado${texto ? ` “${texto}”` : ""} — ${d.nota ?? "qual o motivo?"}`,
     });
   }
   return fora;
