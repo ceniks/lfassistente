@@ -9,9 +9,15 @@ import {
 import { rotasDeRh } from '../rh/web.js';
 import { ehDeRepasse, jidsDeRepasse, repassar, temRepasse, ultimosRepasses } from './repasse.js';
 import { emAberto } from '../cobranca/pendencias.js';
-import { perguntaDeEstoqueNoSite } from './atalhos.js';
+import { pedidoDeConectarWms, perguntaDeEstoqueNoSite } from './atalhos.js';
 import { pecasNoSite } from '../data/shopify.js';
-import { concluirAutorizacao, estadoDoAcessoWms, linkDeAutorizacao } from '../data/wms-oauth.js';
+import {
+  concluirAutorizacao,
+  estadoDoAcessoWms,
+  linkDeAutorizacao,
+  novoCodigoDeConexao,
+  usarCodigoDeConexao,
+} from '../data/wms-oauth.js';
 import { ultimaCobranca } from '../cobranca/index.js';
 import { lerAdiada } from '../cobranca/adiada.js';
 import { lerBoletimAdiado } from '../digest/adiado.js';
@@ -165,8 +171,11 @@ export function criarApp() {
 
   app.get('/wms/conectar', async (req, res) => {
     const senha = config().RH_SENHA;
-    if (!senha || req.query.senha !== senha) {
-      res.status(401).send('Abra com ?senha= (a mesma da página de RH).');
+    const porSenha = Boolean(senha) && req.query.senha === senha;
+    if (!porSenha && !usarCodigoDeConexao(req.query.codigo as string | undefined)) {
+      res
+        .status(401)
+        .send('Link vencido ou inválido. Mande "conectar wms" para o assistente no WhatsApp e use o link novo.');
       return;
     }
     try {
@@ -352,6 +361,16 @@ async function tratar(req: Request): Promise<void> {
   const pedido = pedidoDeBoletim(texto);
   if (pedido) {
     await enviarBoletim(quem, pedido.dia);
+    return;
+  }
+
+  // "Conectar WMS": link de autorização única, com código que vale 15 minutos.
+  if (pedidoDeConectarWms(texto)) {
+    const host = process.env.RAILWAY_PUBLIC_DOMAIN ?? 'lfassistente-production.up.railway.app';
+    await enviarTexto(
+      quem,
+      `Para conectar o WMS ao assistente, abra este link em até 15 minutos, entre com uma conta *administradora* do WMS e clique em "Autorizar consultas":\n\nhttps://${host}/wms/conectar?codigo=${novoCodigoDeConexao()}`,
+    );
     return;
   }
 

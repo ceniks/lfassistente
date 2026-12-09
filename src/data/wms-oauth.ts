@@ -22,6 +22,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+const b64url = (b: Buffer) => b.toString("base64url");
+
 const EMISSOR =
   process.env.WMS_OAUTH_EMISSOR ?? "https://ocqudxtpfsfrxkqyjvuv.supabase.co/auth/v1";
 const ARQUIVO = process.env.WMS_OAUTH_ARQUIVO ?? "dados/wms-oauth.json";
@@ -69,6 +71,30 @@ export function estadoDoAcessoWms() {
 }
 
 /* ------------------------------------------------------------------ *
+ * Link de conexão, entregue pelo WhatsApp
+ * ------------------------------------------------------------------ *
+ *
+ * Quem pede "conectar wms" no WhatsApp — e só os donos passam da allowlist —
+ * recebe um link com um código de uso único, que vale 15 minutos. Sem senha
+ * para lembrar, e o link não serve para mais ninguém depois de usado.
+ */
+const codigos = new Map<string, number>();
+
+export function novoCodigoDeConexao(): string {
+  for (const [k, vence] of codigos) if (Date.now() > vence) codigos.delete(k);
+  const c = b64url(randomBytes(18));
+  codigos.set(c, Date.now() + 15 * 60_000);
+  return c;
+}
+
+export function usarCodigoDeConexao(c: string | undefined): boolean {
+  if (!c) return false;
+  const vence = codigos.get(c);
+  codigos.delete(c);
+  return Boolean(vence && Date.now() < vence);
+}
+
+/* ------------------------------------------------------------------ *
  * Autorização (uma vez)
  * ------------------------------------------------------------------ */
 
@@ -94,7 +120,6 @@ async function registrarCliente(redirectUri: string): Promise<string> {
   return j.client_id;
 }
 
-const b64url = (b: Buffer) => b.toString("base64url");
 
 /** Pedidos de autorização em andamento: `state` → verificador PKCE. */
 const pendentes = new Map<string, { verificador: string; em: number }>();

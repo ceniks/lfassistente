@@ -22,3 +22,12 @@ describe("atalho: peças no site", () => {
     "manda o boletim completo",
   ])("não sequestra: %s", (t) => expect(perguntaDeEstoqueNoSite(t)).toBe(false));
 });
+
+import { pedidoDeConectarWms } from "../src/whatsapp/atalhos.js";
+describe("conectar wms", () => {
+  it("reconhece o pedido do link", () => {
+    expect(pedidoDeConectarWms("conectar wms")).toBe(true);
+    expect(pedidoDeConectarWms("me manda o link pra autorizar o WMS")).toBe(true);
+    expect(pedidoDeConectarWms("quantos pedidos no wms hoje?")).toBe(false);
+  });
+});

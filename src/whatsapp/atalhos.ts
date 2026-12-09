@@ -8,6 +8,12 @@
  * consulta direta leva menos de um segundo.
  */
 
+/** "Conectar WMS", "autorizar o wms" — pede o link de autorização do WMS. */
+export function pedidoDeConectarWms(texto: string): boolean {
+  const t = texto.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return /\bwms\b/.test(t) && /\b(conect|autoriz|link)\w*/.test(t);
+}
+
 /**
  * "Quantas peças tem no site?" e variações.
  *
