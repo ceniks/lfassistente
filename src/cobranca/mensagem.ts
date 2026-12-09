@@ -43,8 +43,13 @@ function linha(p: Pendencia, hoje: string): string {
  * o dia em que ela importa.
  */
 export function montarCobranca(dia: string, m: Movimento): string | null {
-  const abertas = [...m.novas, ...m.antigas].sort((a, b) => b.valor - a.valor);
-  if (!abertas.length && !m.resolvidas.length) return null;
+  const todas = [...m.novas, ...m.antigas].sort((a, b) => b.valor - a.valor);
+  if (!todas.length && !m.resolvidas.length) return null;
+
+  // Pagamento e desconto pedem respostas diferentes: comprovante num, motivo
+  // no outro. Na mesma lista, uma instrução só serviria para metade.
+  const abertas = todas.filter((p) => p.tipo !== "desconto");
+  const descontos = todas.filter((p) => p.tipo === "desconto");
 
   const partes: string[] = [];
 
@@ -61,6 +66,20 @@ export function montarCobranca(dia: string, m: Movimento): string | null {
     partes.push(
       "",
       "Se o pagamento existe, anexem o comprovante no pedido — a conferência encontra sozinha e a cobrança para.",
+    );
+  }
+
+  if (descontos.length) {
+    const total = descontos.reduce((s, p) => s + p.valor, 0);
+    if (partes.length) partes.push("");
+    partes.push(
+      `*Descontos personalizados sem motivo* — ${descontos.length} pedido(s), ${dinheiro(total)} em desconto`,
+      "",
+      ...descontos.slice(0, TETO).map((p) => linha(p, dia)),
+      "",
+      "Para explicar, marquem o assistente com o número do pedido e o motivo — ex.: " +
+        "@assistente 152027 motivo: cliente não recebeu, o Correios extraviou. " +
+        "Ou escrevam “Motivo: …” na observação do pedido.",
     );
   }
 

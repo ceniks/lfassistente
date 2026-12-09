@@ -17,7 +17,8 @@ import { dirname } from "node:path";
 
 const ARQUIVO = process.env.PENDENCIAS ?? "dados/pendencias.json";
 
-export type TipoDePendencia = "sem-contrapartida" | "parcial";
+/** `desconto`: desconto personalizado sem motivo — ver `descontos.ts`. */
+export type TipoDePendencia = "sem-contrapartida" | "parcial" | "desconto";
 
 export interface Pendencia {
   pedido: string;

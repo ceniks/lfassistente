@@ -19,6 +19,7 @@ import { montarCobranca } from "./mensagem.js";
 import { conciliar, emAberto, marcarCobradas, type Pendencia } from "./pendencias.js";
 import { adiar, lerAdiada, limparAdiada, MAX_TENTATIVAS } from "./adiada.js";
 import { responsaveisDePedidos } from "../data/shopify.js";
+import { conferirDescontos, type DescontosDoDia } from "./descontos.js";
 
 export interface UltimaCobranca {
   dia: string;
@@ -129,6 +130,34 @@ export function pendenciasDoDia(d: ConferenciaParaCobranca): Nova[] {
 }
 
 /**
+ * Junta à cobrança de pagamento a de desconto personalizado sem motivo.
+ *
+ * E tira da cobrança de pagamento o pedido com as peças 100% de desconto: o
+ * que ficou "pago à mão" nele é o frete do reenvio ou do brinde, que ninguém
+ * pagou e ninguém devia pagar. A pergunta certa ali não é "cadê o
+ * comprovante", é "por que esse reenvio" — e essa é a do desconto. Era por
+ * isso que #149826, #150545 e #152027 voltavam todo dia cobrando R$ 14 a
+ * R$ 65 de comprovante que não existe.
+ */
+export function comDescontos(pagamentos: Nova[], desc: DescontosDoDia | null): Nova[] {
+  if (!desc) return pagamentos;
+  const fora = pagamentos.filter((p) => !desc.cemPorCento.has(p.pedido));
+  const ja = new Set(fora.map((p) => p.pedido));
+  for (const d of desc.semMotivo) {
+    if (ja.has(d.pedido)) continue;
+    // A observação costuma repetir o título com mais detalhe; uma das duas basta.
+    const texto = (d.observacao || d.titulos[0] || "").replace(/\s+/g, " ").slice(0, 80);
+    fora.push({
+      pedido: d.pedido,
+      tipo: "desconto",
+      valor: d.valor,
+      motivo: `desconto personalizado${texto ? ` “${texto}”` : ""} — qual o motivo?`,
+    });
+  }
+  return fora;
+}
+
+/**
  * Concilia, cobra e devolve o que foi feito — para o log e para o `/diag`.
  * Nunca lança: cobrança é acessório do boletim, não pode derrubá-lo.
  */
@@ -168,7 +197,13 @@ export async function cobrarNoGrupo(
   }
 
   try {
-    const pendentes = pendenciasDoDia(d);
+    const pendentes = comDescontos(
+      pendenciasDoDia(d),
+      await conferirDescontos(dia).catch((e) => {
+        console.error("[cobranca] descontos do dia falharam:", e);
+        return null;
+      }),
+    );
     const pix = pixDeclarados(d);
 
     /*
@@ -198,7 +233,22 @@ export async function cobrarNoGrupo(
       }
 
       const aindaAbertos = new Set(desseDia.map((p) => p.pedido));
-      pendentes.push(...pendenciasDoDia(dd).filter((p) => aindaAbertos.has(p.pedido)));
+      const desc = await conferirDescontos(antigo).catch(() => null);
+      // Desconto sem motivo entra mesmo sem estar no livro: o dia já foi
+      // cobrado antes de a regra do desconto existir (08/12).
+      const refeitas = comDescontos(pendenciasDoDia(dd), desc).filter(
+        (p) => aindaAbertos.has(p.pedido) || p.tipo === "desconto",
+      );
+      pendentes.push(...refeitas);
+      // Sem conseguir ler os descontos, o que era de desconto continua aberto.
+      if (!desc) {
+        const ja = new Set(refeitas.map((p) => p.pedido));
+        pendentes.push(
+          ...desseDia
+            .filter((p) => p.tipo === "desconto" && !ja.has(p.pedido))
+            .map(({ desde: _d, cobradaEm: _c, ...resto }) => resto),
+        );
+      }
       for (const pedido of pixDeclarados(dd)) pix.add(pedido);
     }
 

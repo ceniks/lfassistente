@@ -22,6 +22,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { anexosDePedidos, situacaoDoPedido } from "../data/shopify.js";
+import { motivoDoTexto, registrarExplicacao } from "./descontos.js";
+import { emAberto } from "./pendencias.js";
 import { lerAnexo, lerArquivo, type Comprovante } from "../data/comprovantes.js";
 import { procurar, quandoBr } from "../data/conferencia-comprovantes.js";
 import { sincronizarContaDeVendas, temOpenFinance } from "../data/openfinance.js";
@@ -360,6 +362,26 @@ export async function tratarPedidoDeConfirmacao(p: PedidoDeConfirmacao): Promise
     const sit = await situacaoDoPedido(p.pedido).catch(() => null);
     if (sit?.cancelado && !sit.enviado) {
       await responder(p, mensagemDeCancelado(p.pedido));
+      return;
+    }
+  }
+
+  /*
+   * 0b. Motivo de desconto personalizado. Sem comprovante, com número de
+   * pedido e texto depois dele: é resposta à cobrança de desconto — se o
+   * pedido estiver nela, ou se a mensagem disser "motivo".
+   */
+  if (!p.midia && p.pedido) {
+    const motivo = motivoDoTexto(p.texto, p.pedido);
+    const cobrado = emAberto().some((x) => x.pedido === `#${p.pedido}` && x.tipo === "desconto");
+    // "esse pix caiu?" é pergunta de pagamento, não motivo de desconto.
+    const ehPerguntaDePagamento = /caiu|\bpix\b|pagamento|comprovante|\bpago\b/i.test(p.texto);
+    if (motivo && (/motivo/i.test(p.texto) || (cobrado && !ehPerguntaDePagamento))) {
+      if (!process.env.CONFIRMACAO_ENSAIO) registrarExplicacao(`#${p.pedido}`, motivo);
+      await responder(
+        p,
+        `📝 Anotado: #${p.pedido} — “${motivo}”. Sai da cobrança de desconto na próxima conferência.`,
+      );
       return;
     }
   }
