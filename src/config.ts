@@ -342,15 +342,6 @@ const schema = z.object({
   /** WMS (SwiftShip, no Lovable): pedidos, envios e rastreio dos Correios. */
   WMS_MCP_URL: opcional(url()),
   WMS_TOKEN: opcional(z.string()),
-  /**
-   * O WMS só aceita acesso autorizado por um administrador (OAuth). Um admin
-   * autoriza uma vez; o assistente troca o token de renovação por acesso novo
-   * sozinho. O token de renovação que vier rotacionado fica em disco.
-   */
-  WMS_OAUTH_TOKEN_URL: opcional(url()),
-  WMS_OAUTH_CLIENT_ID: opcional(z.string()),
-  WMS_OAUTH_CLIENT_SECRET: opcional(z.string()),
-  WMS_OAUTH_REFRESH_TOKEN: opcional(z.string()),
 
   // --- Troquecommerce ---
   /**

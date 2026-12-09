@@ -11,6 +11,7 @@ import { ehDeRepasse, jidsDeRepasse, repassar, temRepasse, ultimosRepasses } fro
 import { emAberto } from '../cobranca/pendencias.js';
 import { perguntaDeEstoqueNoSite } from './atalhos.js';
 import { pecasNoSite } from '../data/shopify.js';
+import { concluirAutorizacao, estadoDoAcessoWms, linkDeAutorizacao } from '../data/wms-oauth.js';
 import { ultimaCobranca } from '../cobranca/index.js';
 import { lerAdiada } from '../cobranca/adiada.js';
 import { lerBoletimAdiado } from '../digest/adiado.js';
@@ -91,7 +92,7 @@ export function criarApp() {
       openFinance: Boolean(c.MCP_AI_KEY),
       // Só sim/não: o WMS confere o "ao remetente" no rastreio dos Correios.
       wms: Boolean(c.WMS_MCP_URL),
-      wmsComAcesso: Boolean(c.WMS_TOKEN || (c.WMS_OAUTH_TOKEN_URL && c.WMS_OAUTH_REFRESH_TOKEN)),
+      wmsAcesso: estadoDoAcessoWms(),
       // Só sim/não: sem isto, "por que não fui avisado?" não se distingue de
       // "a variável do e-mail nunca foi configurada".
       emailDeAlerta: Boolean(c.EMAIL_ALERTA && c.GMAIL_REFRESH_TOKEN),
@@ -151,6 +152,45 @@ export function criarApp() {
         tentativas: p.tentativas,
       })),
     });
+  });
+
+  /*
+   * Autorização única do WMS. Um administrador do WMS abre /wms/conectar
+   * (com a senha da página de RH), entra no WMS e autoriza; o WMS devolve em
+   * /wms/callback e o assistente guarda o acesso no volume. Só se repete se a
+   * autorização for revogada ou a conta deixar de ser administradora.
+   */
+  const urlDeVolta = (req: Request) =>
+    `${req.header('x-forwarded-proto') ?? 'https'}://${req.header('host')}/wms/callback`;
+
+  app.get('/wms/conectar', async (req, res) => {
+    const senha = config().RH_SENHA;
+    if (!senha || req.query.senha !== senha) {
+      res.status(401).send('Abra com ?senha= (a mesma da página de RH).');
+      return;
+    }
+    try {
+      res.redirect(await linkDeAutorizacao(urlDeVolta(req)));
+    } catch (e) {
+      res.status(502).send(`Não consegui iniciar a autorização do WMS: ${e instanceof Error ? e.message : e}`);
+    }
+  });
+
+  app.get('/wms/callback', async (req, res) => {
+    const { code, state, error } = req.query as Record<string, string | undefined>;
+    if (error || !code || !state) {
+      res.status(400).send(`Autorização não concluída${error ? `: ${error}` : ''}.`);
+      return;
+    }
+    try {
+      await concluirAutorizacao(code, state);
+      res.send(
+        '<meta charset="utf-8"><body style="font-family:sans-serif;padding:2em">' +
+          '<h2>✅ WMS conectado ao assistente</h2><p>Pode fechar esta página.</p></body>',
+      );
+    } catch (e) {
+      res.status(400).send(`Não consegui concluir: ${e instanceof Error ? e.message : e}`);
+    }
   });
 
   // Devolve o commit que está no ar. Sem isso, "o deploy já subiu?" só se
