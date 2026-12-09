@@ -193,6 +193,8 @@ export interface OrderNode extends PedidoClassificavel {
   createdAt: string;
   cancelledAt: string | null;
   displayFinancialStatus: string | null;
+  /** FULFILLED, PARTIALLY_FULFILLED, UNFULFILLED… — saiu peça ou não. */
+  displayFulfillmentStatus?: string | null;
   totalPriceSet: { shopMoney: { amount: string } };
   subtotalPriceSet: { shopMoney: { amount: string } } | null;
   totalDiscountsSet: { shopMoney: { amount: string } } | null;
@@ -406,6 +408,7 @@ const ORDERS_QUERY = `
         createdAt
         cancelledAt
         displayFinancialStatus
+        displayFulfillmentStatus
         email
         tags
         discountCodes
@@ -2049,6 +2052,31 @@ export interface AnexoDePedido {
  * instituição o dinheiro foi — que é exatamente o que falta para procurar no
  * lugar certo em vez de procurar por coincidência de valor.
  */
+/** Saiu peça: enviado inteiro ou em parte. */
+export const foiEnviado = (status: string | null | undefined) =>
+  status === "FULFILLED" || status === "PARTIALLY_FULFILLED";
+
+/** Cancelado e sem nada enviado: não há pagamento a cobrar de ninguém. */
+export const canceladoSemEnvio = (p: {
+  cancelledAt: string | null;
+  displayFulfillmentStatus?: string | null;
+}) => Boolean(p.cancelledAt) && !foiEnviado(p.displayFulfillmentStatus);
+
+/** Cancelamento e envio de um pedido, pelo número. `null` se não existir. */
+export async function situacaoDoPedido(
+  nome: string,
+): Promise<{ cancelado: boolean; enviado: boolean } | null> {
+  const r = await admin<{
+    orders: { nodes: Array<{ cancelledAt: string | null; displayFulfillmentStatus: string | null }> };
+  }>(
+    `query($q: String!) { orders(first: 1, query: $q) { nodes { cancelledAt displayFulfillmentStatus } } }`,
+    { q: `name:${nome.replace("#", "")}` },
+  );
+  const o = r.orders.nodes[0];
+  if (!o) return null;
+  return { cancelado: Boolean(o.cancelledAt), enviado: foiEnviado(o.displayFulfillmentStatus) };
+}
+
 export async function anexosDePedidos(
   nomes: string[],
 ): Promise<Map<string, AnexoDePedido[]>> {

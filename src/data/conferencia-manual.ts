@@ -25,6 +25,7 @@ import {
   comentariosDePedidos,
   pedidosPagosEm,
   type OrderNode,
+  canceladoSemEnvio,
 } from "./shopify.js";
 import {
   transacoesDoDia,
@@ -261,7 +262,14 @@ export async function conferirPagosAMao(
     pedidosDoDia(dia),
   ]);
 
-  const manuais = pedidos.filter(ehManual);
+  /*
+   * Pedido cancelado sem nada enviado sai da conferência: não saiu peça, então
+   * não há dinheiro a explicar — mesmo que tenha ficado marcado como pago. O
+   * #152001 era um reenvio criado com valor por engano e cancelado meia hora
+   * depois; a cobrança pediu comprovante dele no grupo. Cancelado **depois**
+   * de enviado continua: aí a peça saiu, e o pagamento importa.
+   */
+  const manuais = pedidos.filter(ehManual).filter((p) => !canceladoSemEnvio(p));
 
   /*
    * Para os que ficaram no `manual` genérico, o método só existe escrito na

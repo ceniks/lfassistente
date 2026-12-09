@@ -133,3 +133,18 @@ describe("comprovante sem hora", () => {
     expect(quandoBr("2026-12-04 10:36:00")).toBe("04/12 às 10:36");
   });
 });
+
+describe("pedido cancelado", () => {
+  it("cancelado sem envio sai da cobrança; cancelado depois de enviado continua", async () => {
+    const { canceladoSemEnvio } = await import("../src/data/shopify.js");
+    expect(canceladoSemEnvio({ cancelledAt: "2026-12-08T18:46:46Z", displayFulfillmentStatus: "UNFULFILLED" })).toBe(true);
+    expect(canceladoSemEnvio({ cancelledAt: "2026-12-08T18:46:46Z", displayFulfillmentStatus: "FULFILLED" })).toBe(false);
+    expect(canceladoSemEnvio({ cancelledAt: "2026-12-08T18:46:46Z", displayFulfillmentStatus: "PARTIALLY_FULFILLED" })).toBe(false);
+    expect(canceladoSemEnvio({ cancelledAt: null, displayFulfillmentStatus: "UNFULFILLED" })).toBe(false);
+  });
+
+  it("a resposta no grupo diz que está tudo certo", async () => {
+    const { mensagemDeCancelado } = await import("../src/cobranca/confirmacao.js");
+    expect(mensagemDeCancelado("152001")).toContain("cancelado e não foi enviado");
+  });
+});

@@ -21,7 +21,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { anexosDePedidos } from "../data/shopify.js";
+import { anexosDePedidos, situacaoDoPedido } from "../data/shopify.js";
 import { lerAnexo, lerArquivo, type Comprovante } from "../data/comprovantes.js";
 import { procurar, quandoBr } from "../data/conferencia-comprovantes.js";
 import { sincronizarContaDeVendas, temOpenFinance } from "../data/openfinance.js";
@@ -314,6 +314,9 @@ export function avisoDeUmaHora(pedido: string | null, c: Comprovante): string {
   );
 }
 
+export const mensagemDeCancelado = (pedido: string) =>
+  `✅ O pedido #${pedido} foi cancelado e não foi enviado — não há pagamento a conferir. Está tudo certo.`;
+
 export const ILEGIVEL =
   "❓ Não consegui ler valor e data nesse comprovante. Manda o PDF ou um print que mostre valor, data e quem recebeu.";
 
@@ -350,6 +353,15 @@ export async function tratarPedidoDeConfirmacao(p: PedidoDeConfirmacao): Promise
       await responder(p, "Cheguei ao limite de conferências de hoje. Amanhã sigo respondendo.");
     }
     return;
+  }
+
+  // 0. Pedido cancelado sem envio não tem pagamento a conferir.
+  if (p.pedido) {
+    const sit = await situacaoDoPedido(p.pedido).catch(() => null);
+    if (sit?.cancelado && !sit.enviado) {
+      await responder(p, mensagemDeCancelado(p.pedido));
+      return;
+    }
   }
 
   // 1. Os comprovantes: o que veio na mensagem, ou os da linha do tempo.
