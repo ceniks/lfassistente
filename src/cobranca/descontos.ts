@@ -49,6 +49,8 @@ export interface DescontoPersonalizado {
   cemPorCento: boolean;
   /** O que a cobrança pergunta, quando há algo além de "qual o motivo?". */
   nota?: string;
+  /** Id da cliente na Shopify — para achar o pedido original certo. */
+  clienteId?: string | null;
 }
 
 export type Veredito =
@@ -185,6 +187,7 @@ export function motivoDoTexto(texto: string, pedido: string): string | null {
 
 interface No {
   name: string;
+  customer: { id: string } | null;
   cancelledAt: string | null;
   displayFulfillmentStatus: string | null;
   note: string | null;
@@ -207,7 +210,7 @@ const CONSULTA = `query($q: String!, $c: String) {
   orders(first: 100, query: $q, after: $c) {
     pageInfo { hasNextPage endCursor }
     nodes {
-      name cancelledAt displayFulfillmentStatus note tags
+      name cancelledAt displayFulfillmentStatus note tags customer { id }
       subtotalPriceSet { shopMoney { amount } }
       discountApplications(first: 10) { nodes { __typename value { ... on MoneyV2 { amount } } ... on ManualDiscountApplication { title } } }
       lineItems(first: 50) { nodes { discountAllocations {
@@ -245,6 +248,7 @@ export async function descontosDoDia(dia: string): Promise<DescontoPersonalizado
         .reduce((s, a) => s + Number(a.allocatedAmountSet.shopMoney.amount), 0);
       fora.push({
         pedido: o.name,
+        clienteId: o.customer?.id ?? null,
         titulos: manuais.map((d) => (d.title ?? "").trim()).filter(Boolean),
         semTitulo: manuais
           .filter((d) => !(d.title ?? "").trim())
@@ -310,6 +314,24 @@ export function notaDoReenvio(r: RastreioDoPedido): string {
   return `${onde} — qual o motivo do reenvio?`;
 }
 
+/**
+ * Um pedido anterior da mesma cliente que voltou ao remetente, se houver —
+ * olhando os cinco mais recentes antes do reenvio.
+ */
+async function devolvidoDaCliente(d: DescontoPersonalizado): Promise<RastreioDoPedido | null> {
+  const id = d.clienteId?.split("/").pop();
+  if (!id) return null;
+  const r = await admin<{ orders: { nodes: Array<{ name: string }> } }>(
+    `query($q: String!) { orders(first: 6, query: $q, sortKey: CREATED_AT, reverse: true) { nodes { name } } }`,
+    { q: `customer_id:${id}` },
+  );
+  for (const o of r.orders.nodes.filter((x) => x.name !== d.pedido).slice(0, 5)) {
+    const t = await rastreioDoPedido(o.name).catch(() => null);
+    if (t && (t.destino === "devolvido" || t.destino === "em_devolucao")) return t;
+  }
+  return null;
+}
+
 export interface DescontosDoDia {
   /** Os que ninguém explicou — vão para a cobrança. */
   semMotivo: DescontoPersonalizado[];
@@ -332,6 +354,15 @@ export async function conferirDescontos(dia: string): Promise<DescontosDoDia> {
     if (v.explicado && v.porque === "ao remetente") {
       // Sem WMS, ou sem como ler o rastreio, vale a observação.
       if (!temWms()) continue;
+      if (rastreio && (rastreio.destino === "devolvido" || rastreio.destino === "em_devolucao")) continue;
+      /*
+       * O número citado pode estar errado. O #150490 diz "146060", mas é da
+       * Kesllen, cujo pedido devolvido é o #146040 — o 146060 é de outra
+       * cliente e foi entregue. Antes de cobrar, procura entre os pedidos da
+       * própria cliente um que tenha voltado ao remetente.
+       */
+      const daCliente = await devolvidoDaCliente(d).catch(() => null);
+      if (daCliente) continue;
       const nota = notaDoAoRemetente(original, rastreio);
       if (nota) semMotivo.push({ ...d, nota });
       continue;
