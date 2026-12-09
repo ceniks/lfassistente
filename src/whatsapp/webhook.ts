@@ -89,6 +89,9 @@ export function criarApp() {
       troque: Boolean(c.TROQUE_TOKEN),
       paginaDeRh: Boolean(c.RH_SENHA),
       openFinance: Boolean(c.MCP_AI_KEY),
+      // Só sim/não: o WMS confere o "ao remetente" no rastreio dos Correios.
+      wms: Boolean(c.WMS_MCP_URL),
+      wmsComToken: Boolean(c.WMS_TOKEN),
       // Só sim/não: sem isto, "por que não fui avisado?" não se distingue de
       // "a variável do e-mail nunca foi configurada".
       emailDeAlerta: Boolean(c.EMAIL_ALERTA && c.GMAIL_REFRESH_TOKEN),
