@@ -82,7 +82,8 @@ type Nova = Omit<Pendencia, "desde" | "cobradaEm">;
 export type ConferenciaParaCobranca = Pick<
   DadosRelatorio,
   "contrapartida" | "manual" | "pix" | "comprovantes"
->;
+> &
+  Partial<Pick<DadosRelatorio, "descontosPersonalizados">>;
 
 /** O que a conferência de hoje considera em aberto, já no formato do livro. */
 export function pendenciasDoDia(d: ConferenciaParaCobranca): Nova[] {
@@ -197,12 +198,15 @@ export async function cobrarNoGrupo(
   }
 
   try {
+    // O boletim já conferiu os descontos do dia: reaproveita em vez de
+    // consultar Shopify e WMS de novo.
     const pendentes = comDescontos(
       pendenciasDoDia(d),
-      await conferirDescontos(dia).catch((e) => {
-        console.error("[cobranca] descontos do dia falharam:", e);
-        return null;
-      }),
+      d.descontosPersonalizados ??
+        (await conferirDescontos(dia).catch((e) => {
+          console.error("[cobranca] descontos do dia falharam:", e);
+          return null;
+        })),
     );
     const pix = pixDeclarados(d);
 

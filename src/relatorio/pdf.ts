@@ -1538,6 +1538,73 @@ function secaoDesconto(doc: Doc, d: DadosRelatorio) {
 }
 
 /**
+ * Descontos personalizados do dia: os reenvios "ao remetente" que o rastreio
+ * do pedido original confirmou, e os que ficaram sem motivo (estes também
+ * vão para a cobrança no grupo do atendimento).
+ *
+ * O "✅ conferido" existe para dar visibilidade ao que o assistente aprovou
+ * sozinho: sem ele, o reenvio justo simplesmente sumia, e não dava para saber
+ * se tinha sido checado ou esquecido.
+ */
+export function secaoDescontosPersonalizados(doc: Doc, d: DadosRelatorio) {
+  const p = d.descontosPersonalizados;
+  if (!p || !p.total.quantidade) return;
+  titulo(doc, "Descontos personalizados e reenvios");
+  linha(
+    doc,
+    "Descontos personalizados no dia",
+    dinheiro(p.total.valor),
+    `${p.total.quantidade} pedido(s)`,
+  );
+
+  if (p.conferidos.length) {
+    linha(
+      doc,
+      "Reenvios conferidos no rastreio (ok)",
+      dinheiro(p.conferidos.reduce((s, c) => s + c.valor, 0)),
+      `${p.conferidos.length} pedido(s)`,
+    );
+    tabela(
+      doc,
+      ["Reenvio", "Pedido original", "Rastreio", "Devolvido em"],
+      p.conferidos.map((c) => [
+        c.pedido,
+        c.citado ? `${c.original} (obs. cita ${c.citado})` : c.original,
+        c.codigo ?? "—",
+        c.emDevolucao ? "em devolução" : c.devolvidoEm ? horaDeBrasilia(c.devolvidoEm).slice(0, 5) : "—",
+      ]),
+      [70, LARGURA - 70 - 110 - 100, 110, 100],
+      ["left", "left", "left", "right"],
+    );
+    paragrafo(
+      doc,
+      "Reenvio justo: o pedido original foi enviado e voltou para a empresa sem chegar à cliente.",
+      TINTA3,
+    );
+  }
+
+  if (p.semMotivo.length) {
+    linha(
+      doc,
+      "Sem motivo — cobrados no grupo",
+      dinheiro(p.semMotivo.reduce((s, x) => s + x.valor, 0)),
+      `${p.semMotivo.length} pedido(s)`,
+    );
+    tabela(
+      doc,
+      ["Pedido", "Desconto", "Por que foi cobrado"],
+      p.semMotivo.map((x) => [
+        x.pedido,
+        dinheiro(x.valor),
+        limparParaPdf((x.nota ?? x.observacao) || x.titulos[0] || "sem observação").replace(/\*/g, ""),
+      ]),
+      [70, 80, LARGURA - 150],
+      ["left", "right", "left"],
+    );
+  }
+}
+
+/**
  * As trocas pagas no dia.
  *
  * Bloco próprio, e não mais um rabicho do Desconto: a ordem dos blocos é
@@ -2566,6 +2633,7 @@ export function gerarPdf(d: DadosRelatorio): Promise<Buffer> {
     secaoVendas(doc, d);
     secaoClientes(doc, d);
     secaoDesconto(doc, d);
+    secaoDescontosPersonalizados(doc, d);
     secaoTrafego(doc, d);
     secaoMidia(doc, d);
     secaoCampanhas(doc, d);

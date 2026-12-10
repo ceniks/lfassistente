@@ -42,6 +42,7 @@ import {
   type ConferenciaManual,
 } from "../data/conferencia-manual.js";
 import { conferirPixDireto, type ConferenciaPix } from "../data/conferencia-pix.js";
+import { conferirDescontos, type DescontosDoDia } from "../cobranca/descontos.js";
 import {
   conferirComprovantes,
   type ConferenciaComprovantes,
@@ -113,6 +114,8 @@ export interface DadosRelatorio {
   /** O Pix que caiu direto na conta, casado com o pedido. */
   pix: ConferenciaPix | null;
   comprovantes: ConferenciaComprovantes | null;
+  /** Descontos personalizados do dia: reenvios conferidos no rastreio e os sem motivo. */
+  descontosPersonalizados: DescontosDoDia | null;
   /** Blocos que não puderam ser conferidos nesta montagem. */
   falhas: Falha[];
   /** A conta que fecha o dia: todo faturamento tem onde ser conferido? */
@@ -242,6 +245,11 @@ export async function coletar(dia: string): Promise<DadosRelatorio> {
     conferirComprovantes(dia, manual),
   );
 
+  // Reenvio "ao remetente" conferido no rastreio do pedido original (WMS).
+  const descontosPersonalizados = await opcional("descontos personalizados", () =>
+    conferirDescontos(dia),
+  );
+
   // Mesmo dia da semana anterior. Varejo de moda tem semana forte: comparar
   // sábado com a média que inclui terça esconde o padrão em vez de revelar.
   const seteAtras = serie.find((p) => p.dia === diasAntes(dia, 7)[6]) ?? null;
@@ -285,6 +293,7 @@ export async function coletar(dia: string): Promise<DadosRelatorio> {
     manual,
     pix,
     comprovantes,
+    descontosPersonalizados,
     falhas: falhasDaMontagem(),
     contrapartida: conferirContrapartida(
       vendas,

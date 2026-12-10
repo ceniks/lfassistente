@@ -332,16 +332,44 @@ async function devolvidoDaCliente(d: DescontoPersonalizado): Promise<RastreioDoP
   return null;
 }
 
+/** Reenvio "ao remetente" que o rastreio do pedido original confirmou. */
+export interface ReenvioConferido {
+  pedido: string;
+  valor: number;
+  /** O pedido original que voltou — o citado, ou outro da mesma cliente. */
+  original: string;
+  /** A observação citava outro número (digitação errada). */
+  citado: string | null;
+  codigo: string | null;
+  devolvidoEm: string | null;
+  emDevolucao: boolean;
+}
+
 export interface DescontosDoDia {
   /** Os que ninguém explicou — vão para a cobrança. */
   semMotivo: DescontoPersonalizado[];
   /** Peças 100% de graça: o "pago à mão" é frete, não pagamento a cobrar. */
   cemPorCento: Set<string>;
+  /** Para o check-in: os "ao remetente" que o rastreio confirmou. */
+  conferidos: ReenvioConferido[];
+  /** Quantos descontos personalizados o dia teve, e quanto somaram. */
+  total: { quantidade: number; valor: number };
 }
 
 export async function conferirDescontos(dia: string): Promise<DescontosDoDia> {
   const todos = await descontosDoDia(dia);
   const semMotivo: DescontoPersonalizado[] = [];
+  const conferidos: ReenvioConferido[] = [];
+  const conferido = (d: DescontoPersonalizado, r: RastreioDoPedido, citado: string | null) =>
+    conferidos.push({
+      pedido: d.pedido,
+      valor: d.valor,
+      original: r.pedido,
+      citado: citado && `#${citado}` !== r.pedido ? `#${citado}` : null,
+      codigo: r.codigo,
+      devolvidoEm: r.quando,
+      emDevolucao: r.destino === "em_devolucao",
+    });
   for (const d of todos) {
     // O token da loja não tem acesso à lista de cupons; o formato decide.
     const v = classificar(d, pareceCupom, explicacaoDe(d.pedido));
@@ -354,7 +382,10 @@ export async function conferirDescontos(dia: string): Promise<DescontosDoDia> {
     if (v.explicado && v.porque === "ao remetente") {
       // Sem WMS, ou sem como ler o rastreio, vale a observação.
       if (!temWms()) continue;
-      if (rastreio && (rastreio.destino === "devolvido" || rastreio.destino === "em_devolucao")) continue;
+      if (rastreio && (rastreio.destino === "devolvido" || rastreio.destino === "em_devolucao")) {
+        conferido(d, rastreio, original);
+        continue;
+      }
       /*
        * O número citado pode estar errado. O #150490 diz "146060", mas é da
        * Kesllen, cujo pedido devolvido é o #146040 — o 146060 é de outra
@@ -362,7 +393,10 @@ export async function conferirDescontos(dia: string): Promise<DescontosDoDia> {
        * própria cliente um que tenha voltado ao remetente.
        */
       const daCliente = await devolvidoDaCliente(d).catch(() => null);
-      if (daCliente) continue;
+      if (daCliente) {
+        conferido(d, daCliente, original);
+        continue;
+      }
       const nota = notaDoAoRemetente(original, rastreio);
       if (nota) semMotivo.push({ ...d, nota });
       continue;
@@ -373,5 +407,7 @@ export async function conferirDescontos(dia: string): Promise<DescontosDoDia> {
   return {
     semMotivo: dia >= DESCONTO_DESDE ? semMotivo : [],
     cemPorCento: new Set(todos.filter((d) => d.cemPorCento).map((d) => d.pedido)),
+    conferidos,
+    total: { quantidade: todos.length, valor: todos.reduce((s, d) => s + d.valor, 0) },
   };
 }
