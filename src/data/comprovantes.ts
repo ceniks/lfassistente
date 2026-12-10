@@ -20,7 +20,9 @@
  */
 
 /** Para onde o comprovante diz que o dinheiro foi. */
-import { transcreverImagem, transcreverPdf } from "../agent/redacao.js";
+import { extrairCamposDoComprovante, transcreverImagem, transcreverPdf } from "../agent/redacao.js";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 export type Trilho =
   | "mercadopago"
@@ -93,7 +95,7 @@ function dataDe(
   // "22/09/2026 às 13:49:27" e também "14/11/2026" seco — recibo de link de
   // pagamento não traz hora, e exigi-la descartava o documento inteiro.
   const barra = texto.match(
-    /(\d{2})\/(\d{2})\/(\d{4})(?:[,\s]*(?:às|as)?\s*(\d{2}:\d{2}(?::\d{2})?))?/,
+    /(\d{2})\/(\d{2})\/(\d{4})(?:[,\s]*(?:às|as)?\s*(\d{1,2}[:h]\d{2}(?::\d{2})?))?/,
   );
   if (barra) {
     const [, dd, mm, aaaa, hora] = barra;
@@ -105,7 +107,7 @@ function dataDe(
   // "10 Dez, 2026 • 12:31:38" — InfinitePay, com vírgula depois do mês e
   // ponto no meio antes da hora.
   const extenso = texto.match(
-    /(\d{1,2})\s*(?:de\s*|\/\s*)?([a-zç]{3,})\.?,?\s*(?:de\s*|\/\s*)?(\d{4})(?:[\s,•·|\-–—]*(?:às|as)?\s*(\d{2}:\d{2}(?::\d{2})?))?/i,
+    /(\d{1,2})\s*(?:de\s*|\/\s*)?([a-zç]{3,})\.?,?\s*(?:de\s*|\/\s*)?(\d{4})(?:[\s,•·|\-–—]*(?:às|as)?\s*(\d{1,2}[:h]\d{2}(?::\d{2})?))?/i,
   );
   if (extenso) {
     const [, dd, mes, aaaa, hora] = extenso;
@@ -121,7 +123,7 @@ function dataDe(
    * comprovante era descartado e o pedido virava cobrança indevida.
    */
   const semAno = texto.match(
-    /(\d{1,2})\s*de\s*([a-zç]{3,})\.?[,\s]*(?:às|as)?\s*(\d{2}:\d{2}(?::\d{2})?)/i,
+    /(\d{1,2})\s*de\s*([a-zç]{3,})\.?[,\s]*(?:às|as)?\s*(\d{1,2}[:h]\d{2}(?::\d{2})?)/i,
   );
   if (semAno && referencia) {
     const [, dd, mes, hora] = semAno;
@@ -160,8 +162,12 @@ function diasAdiante(dia: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const completar = (hora?: string) =>
-  !hora ? "00:00:00" : hora.length === 5 ? `${hora}:00` : hora;
+/** "9h15" → "09:15:00", "13:49" → "13:49:00". */
+const completar = (hora?: string) => {
+  if (!hora) return "00:00:00";
+  const [h, m, seg = "00"] = hora.replace("h", ":").split(":");
+  return `${h.padStart(2, "0")}:${m}:${seg}`;
+};
 
 /** "1.289,09" -> 1289.09 */
 function numeroBr(txt: string): number {
@@ -354,8 +360,92 @@ export async function lerArquivo(
     if (!imagem && texto.replace(/\s+/g, "").length < 20) {
       texto = await transcreverPdf(bytes);
     }
-    return lerComprovante(arquivo, texto, referencia);
+    return (await lerComAjuda(arquivo, texto, referencia)) ?? null;
   } catch {
     return null;
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * Formato novo: o modelo lê, e o caso fica registrado
+ * ------------------------------------------------------------------ */
+
+const ARQUIVO_FALHAS = process.env.LEITURAS_FALHAS ?? "dados/leituras-de-comprovante.json";
+
+export interface LeituraRegistrada {
+  em: string;
+  arquivo: string;
+  /** O modelo conseguiu ler o que as regras não leram. */
+  resolvidaPeloModelo: boolean;
+  /** Começo do texto transcrito, para virar regra depois. */
+  trecho: string;
+}
+
+function registrarLeitura(l: LeituraRegistrada): void {
+  try {
+    let lista: LeituraRegistrada[] = [];
+    try {
+      lista = JSON.parse(readFileSync(ARQUIVO_FALHAS, "utf8"));
+    } catch {
+      /* primeiro registro */
+    }
+    lista.push(l);
+    mkdirSync(dirname(ARQUIVO_FALHAS), { recursive: true });
+    writeFileSync(ARQUIVO_FALHAS, JSON.stringify(lista.slice(-100), null, 1));
+  } catch {
+    /* registro é acessório; não derruba a leitura */
+  }
+}
+
+export function leiturasRegistradas(): LeituraRegistrada[] {
+  try {
+    return JSON.parse(readFileSync(ARQUIVO_FALHAS, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * As regras primeiro — são de graça, testadas e não erram em silêncio. Se não
+ * reconhecerem o formato, o modelo extrai os campos do texto. Os dois casos
+ * de formato novo ficam registrados: o que o modelo resolveu vira regra na
+ * próxima rodada de ajustes, e o que nem ele leu aparece como falha de verdade.
+ */
+export async function lerComAjuda(
+  arquivo: string,
+  texto: string,
+  referencia?: string,
+): Promise<Comprovante | null> {
+  const pelasRegras = lerComprovante(arquivo, texto, referencia);
+  if (pelasRegras || !texto.trim()) return pelasRegras;
+
+  const ref = referencia ?? new Date().toISOString().slice(0, 10);
+  const campos = await extrairCamposDoComprovante(semSobrescrito(texto), ref).catch(() => null);
+  const valido =
+    campos?.valor &&
+    campos.valor > 0 &&
+    campos.data &&
+    /^\d{4}-\d{2}-\d{2}$/.test(campos.data) &&
+    Math.abs(new Date(campos.data).getTime() - new Date(ref).getTime()) < 120 * 86_400_000;
+
+  registrarLeitura({
+    em: new Date().toISOString(),
+    arquivo,
+    resolvidaPeloModelo: Boolean(valido),
+    trecho: texto.slice(0, 600),
+  });
+  if (!valido || !campos) return null;
+
+  const hora = campos.hora && /^\d{2}:\d{2}/.test(campos.hora) ? campos.hora : undefined;
+  const destino = trilhoDe(texto);
+  const pelaInstituicao = campos.bancoDestino ? trilhoDe(campos.bancoDestino) : null;
+  return {
+    arquivo,
+    valor: Math.round(campos.valor! * 100) / 100,
+    quando: `${campos.data} ${completar(hora?.slice(0, 8))}`,
+    dia: campos.data!,
+    codigo: campos.codigo,
+    // O banco escrito ao lado do nome da loja vale mais que o resumo do modelo.
+    ...(destino.trilho !== "desconhecido" ? destino : pelaInstituicao ?? destino),
+  };
 }

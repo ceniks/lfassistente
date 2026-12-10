@@ -160,3 +160,10 @@ describe("InfinitePay (10/12)", () => {
     expect(d.trilho).toBe("pagbank");
   });
 });
+
+describe("hora escrita como 9h15", () => {
+  it("vira 09:15:00", () => {
+    const c = lerComprovante("x.jpg", "Valor: R$ 1.029,90 Em: quinta-feira, 11 de dezembro de 2026 às 9h15 Para: L & F FASHION LTDA PAGSEGURO INTERNET")!;
+    expect(c.quando).toBe("2026-12-11 09:15:00");
+  });
+});

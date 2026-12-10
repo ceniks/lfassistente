@@ -182,3 +182,57 @@ export async function transcreverPdf(pdf: Buffer): Promise<string> {
     .join("\n")
     .trim();
 }
+
+export interface CamposDoComprovante {
+  valor: number | null;
+  /** AAAA-MM-DD */
+  data: string | null;
+  /** HH:MM ou HH:MM:SS */
+  hora: string | null;
+  /** Instituição de quem RECEBEU o dinheiro. */
+  bancoDestino: string | null;
+  codigo: string | null;
+}
+
+/**
+ * Plano B da leitura: quando o formato do comprovante é novo e as regras não
+ * reconhecem a data ou o valor, o modelo lê o texto já transcrito e devolve os
+ * campos. Assim um banco novo não vira "não consegui ler" até alguém
+ * programar o formato — e cada caso fica registrado para virar regra.
+ *
+ * Continua valendo: o modelo não confirma pagamento nenhum. Ele só diz onde
+ * procurar; quem confirma é o extrato ou o gateway.
+ */
+export async function extrairCamposDoComprovante(
+  texto: string,
+  referencia: string,
+): Promise<CamposDoComprovante | null> {
+  const r = await api().messages.create({
+    model: config().CLAUDE_MODEL,
+    max_tokens: 300,
+    system:
+      "Você extrai dados de comprovantes de pagamento brasileiros. Responda SÓ um JSON, sem texto em volta, " +
+      'no formato {"valor": número em reais com ponto decimal, "data": "AAAA-MM-DD", "hora": "HH:MM:SS" ou null, ' +
+      '"bancoDestino": instituição de quem RECEBEU o dinheiro (não de quem pagou) ou null, ' +
+      '"codigo": código/ID da transação ou null}. Use null para o que não estiver no texto. ' +
+      `Se o ano não aparecer, use o ano mais próximo de ${referencia}. Não invente nada.`,
+    messages: [{ role: "user", content: texto.slice(0, 6000) }],
+  });
+  const bruto = r.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim();
+  try {
+    const j = JSON.parse(bruto.slice(bruto.indexOf("{"), bruto.lastIndexOf("}") + 1)) as Record<string, unknown>;
+    return {
+      valor: typeof j.valor === "number" ? j.valor : null,
+      data: typeof j.data === "string" ? j.data : null,
+      hora: typeof j.hora === "string" ? j.hora : null,
+      bancoDestino: typeof j.bancoDestino === "string" ? j.bancoDestino : null,
+      codigo: typeof j.codigo === "string" ? j.codigo : null,
+    };
+  } catch {
+    return null;
+  }
+}

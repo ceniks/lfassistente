@@ -11,6 +11,7 @@ import { ehDeRepasse, jidsDeRepasse, repassar, temRepasse, ultimosRepasses } fro
 import { emAberto } from '../cobranca/pendencias.js';
 import { pedidoDeConectarWms, pedidoDeRastreio, perguntaDeEstoqueNoSite } from './atalhos.js';
 import { rastreioDoPedido, temWms } from '../data/wms.js';
+import { leiturasRegistradas } from '../data/comprovantes.js';
 import { pecasNoSite } from '../data/shopify.js';
 import {
   concluirAutorizacao,
@@ -151,6 +152,17 @@ export function criarApp() {
       // Os JIDs que o repasse reconhece. Não é segredo — é grupo — e sem ver a
       // lista um repasse vazio se confunde com JID escrito errado na variável.
       jidsDeRepasse: jidsDeRepasse(),
+      // Comprovantes de formato novo: quantos o modelo leu no lugar das regras
+      // e quantos nem ele leu. Só contagem — o texto tem nome de cliente.
+      leiturasDeComprovante: (() => {
+        const l = leiturasRegistradas();
+        return {
+          formatoNovo: l.length,
+          lidasPeloModelo: l.filter((x) => x.resolvidaPeloModelo).length,
+          naoLidas: l.filter((x) => !x.resolvidaPeloModelo).length,
+          ultima: l.at(-1)?.em ?? null,
+        };
+      })(),
       // "Esse Pix caiu?" que ainda esperam o banco publicar. Vazio é o normal.
       confirmacoesAguardando: pendentesDeConfirmacao().map((p) => ({
         pedido: p.pedido,
