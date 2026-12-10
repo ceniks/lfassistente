@@ -101,9 +101,11 @@ function dataDe(
   }
 
   // "01 out. 2026, 17:59:59" — Itaú.
-  // Também "5/dezembro/2026 às 16:58:55" — Mercado Pago.
+  // Também "5/dezembro/2026 às 16:58:55" — Mercado Pago — e
+  // "10 Dez, 2026 • 12:31:38" — InfinitePay, com vírgula depois do mês e
+  // ponto no meio antes da hora.
   const extenso = texto.match(
-    /(\d{1,2})\s*(?:de\s*|\/\s*)?([a-zç]{3,})\.?\s*(?:de\s*|\/\s*)?(\d{4})(?:[,\s]*(?:às|as)?\s*(\d{2}:\d{2}(?::\d{2})?))?/i,
+    /(\d{1,2})\s*(?:de\s*|\/\s*)?([a-zç]{3,})\.?,?\s*(?:de\s*|\/\s*)?(\d{4})(?:[\s,•·|\-–—]*(?:às|as)?\s*(\d{2}:\d{2}(?::\d{2})?))?/i,
   );
   if (extenso) {
     const [, dd, mes, aaaa, hora] = extenso;

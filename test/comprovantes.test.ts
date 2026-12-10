@@ -133,3 +133,30 @@ describe("print do Mercado Pago (#151231)", () => {
     expect(lerComprovante("a.pdf", pixMercadoPago)!.trilho).toBe("mercadopago");
   });
 });
+
+// Prints do InfinitePay de 10/12 (cliente Kalliandra): três comprovantes do
+// mesmo Pix, nenhum lido.
+const infinitePay = `infinitepay
+Comprovante de Pagamento
+R$ 249,90
+10 Dez, 2026 • 12:31:38 (BRT)
+Origem KALLIANDRA N. D. Instituição CLOUDWALK IP S.A.
+Destino L&F F. CNPJ 36682719000105 Instituição PAGSEGURO INTERNET IP S.A.`;
+
+const infinitePayApp = `R$ 249,90
+Quinta • 10 Dez, 2026 • 12:31
+Status Aprovado Meio Pix
+Origem Nome KALLIANDRA N. D. Instituição CLOUDWALK IP S.A.
+Destino Nome L&F F. Instituição PAGSEGURO INTERNET IP S.A.`;
+
+describe("InfinitePay (10/12)", () => {
+  it("lê data com vírgula depois do mês e • antes da hora", () => {
+    const c = lerComprovante("x.jpg", infinitePay)!;
+    expect(c.valor).toBe(249.9);
+    expect(c.quando).toBe("2026-12-10 12:31:38");
+    expect(c.trilho).toBe("pagbank");
+    const d = lerComprovante("x.jpg", infinitePayApp)!;
+    expect(d.quando).toBe("2026-12-10 12:31:00");
+    expect(d.trilho).toBe("pagbank");
+  });
+});
