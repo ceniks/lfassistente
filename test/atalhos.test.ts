@@ -31,3 +31,12 @@ describe("conectar wms", () => {
     expect(pedidoDeConectarWms("quantos pedidos no wms hoje?")).toBe(false);
   });
 });
+
+import { pedidoDeRastreio } from "../src/whatsapp/atalhos.js";
+describe("rastreio", () => {
+  it("lê o número do pedido", () => {
+    expect(pedidoDeRastreio("rastreio 146040")).toBe("146040");
+    expect(pedidoDeRastreio("Rastreio do pedido #150490")).toBe("150490");
+    expect(pedidoDeRastreio("qual o rastreio?")).toBeNull();
+  });
+});

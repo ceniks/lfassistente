@@ -8,6 +8,11 @@
  * consulta direta leva menos de um segundo.
  */
 
+/** "rastreio 146040" → o número do pedido; `null` se não for esse pedido. */
+export function pedidoDeRastreio(texto: string): string | null {
+  return texto.trim().match(/^rastreio\s+(?:do\s+pedido\s+)?#?(\d{6})\b/i)?.[1] ?? null;
+}
+
 /** "Conectar WMS", "autorizar o wms" — pede o link de autorização do WMS. */
 export function pedidoDeConectarWms(texto: string): boolean {
   const t = texto.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");

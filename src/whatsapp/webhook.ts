@@ -9,7 +9,8 @@ import {
 import { rotasDeRh } from '../rh/web.js';
 import { ehDeRepasse, jidsDeRepasse, repassar, temRepasse, ultimosRepasses } from './repasse.js';
 import { emAberto } from '../cobranca/pendencias.js';
-import { pedidoDeConectarWms, perguntaDeEstoqueNoSite } from './atalhos.js';
+import { pedidoDeConectarWms, pedidoDeRastreio, perguntaDeEstoqueNoSite } from './atalhos.js';
+import { rastreioDoPedido, temWms } from '../data/wms.js';
 import { pecasNoSite } from '../data/shopify.js';
 import {
   concluirAutorizacao,
@@ -371,6 +372,33 @@ async function tratar(req: Request): Promise<void> {
       quem,
       `Para conectar o WMS ao assistente, abra este link em até 15 minutos, entre com uma conta *administradora* do WMS e clique em "Autorizar consultas":\n\nhttps://${host}/wms/conectar?codigo=${novoCodigoDeConexao()}`,
     );
+    return;
+  }
+
+  // "rastreio 146040": o que o WMS sabe do envio, sem passar pelo agente.
+  const rastreio = pedidoDeRastreio(texto);
+  if (rastreio && temWms()) {
+    try {
+      const r = await rastreioDoPedido(rastreio);
+      const quando = r.quando
+        ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(r.quando))
+        : '';
+      const destino: Record<string, string> = {
+        devolvido: 'voltou ao remetente',
+        em_devolucao: 'em devolução',
+        entregue: 'entregue à cliente',
+        em_andamento: 'em andamento',
+        sem_rastreio: 'sem código de rastreio',
+        nao_encontrado: 'não encontrado no WMS',
+      };
+      await enviarTexto(
+        quem,
+        `#${rastreio} — *${destino[r.destino]}*` +
+          (r.codigo ? `\n${r.codigo}: ${r.descricao ?? ''}${quando ? ` (${quando})` : ''}` : ''),
+      );
+    } catch (e) {
+      await enviarTexto(quem, `Não consegui consultar o WMS: ${e instanceof Error ? e.message : e}`);
+    }
     return;
   }
 
