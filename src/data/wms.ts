@@ -128,14 +128,26 @@ export function escolherObjeto(objetos: ObjetoRastreado[]): ObjetoRastreado | nu
  */
 export async function rastreioDoPedido(numero: string): Promise<RastreioDoPedido> {
   const pedido = `#${numero.replace("#", "")}`;
-  const texto = await chamarWms("rastreio", { pedidos: [pedido] });
+  /*
+   * O WMS às vezes responde "Não foi possível consultar os dados solicitados"
+   * e, segundos depois, a mesma consulta funciona — foi assim com o #148729 em
+   * 11/12. Tudo indica a primeira consulta aos Correios depois de o token deles
+   * vencer, ou sem nada em cache. Três tentativas, com respiro, antes de
+   * desistir.
+   */
   let r: { objetos?: ObjetoRastreado[] } | null = null;
-  try {
-    r = JSON.parse(texto);
-  } catch {
-    // Erro do WMS vem como texto; sobe para quem chamou tratar como "sem leitura".
-    throw new Error(`WMS: ${texto.slice(0, 160)}`);
+  let ultimo = "";
+  for (let tentativa = 1; tentativa <= 3 && !r; tentativa++) {
+    if (tentativa > 1) await new Promise((ok) => setTimeout(ok, 4000 * (tentativa - 1)));
+    ultimo = await chamarWms("rastreio", { pedidos: [pedido] }).catch((e) => String(e));
+    try {
+      r = JSON.parse(ultimo);
+    } catch {
+      r = null;
+    }
   }
+  // Erro do WMS vem como texto; sobe para quem chamou tratar como "sem leitura".
+  if (!r) throw new Error(`WMS: ${ultimo.slice(0, 160)}`);
   const o = escolherObjeto(r?.objetos ?? []);
   if (!o) return { pedido, destino: "nao_encontrado", codigo: null, descricao: null, quando: null };
   return {
