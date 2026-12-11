@@ -75,25 +75,74 @@ export function destinoDoEnvio(e: Envio): Destino {
   return "em_andamento";
 }
 
+/** Objeto como a ferramenta `rastreio` do WMS devolve. */
+export interface ObjetoRastreado {
+  pedido?: string;
+  codigo?: string | null;
+  situacao?: string;
+  entregue_em?: string | null;
+  devolvido_em?: string | null;
+  eventos?: Array<{ data?: string; descricao?: string }>;
+}
+
+/** Situação do WMS → destino do envio. Pura, para teste. */
+export function destinoDaSituacao(situacao: string | undefined, codigo: string | null | undefined): Destino {
+  if (!codigo) return "sem_rastreio";
+  switch (situacao) {
+    case "devolvido":
+      return "devolvido";
+    case "em_devolucao":
+      return "em_devolucao";
+    case "entregue":
+      return "entregue";
+    case "nao_encontrado":
+      return "nao_encontrado";
+    case "sem_rastreio":
+      return "sem_rastreio";
+    default:
+      // postado, em_transito, saiu_para_entrega, aguardando_retirada, extraviado…
+      return "em_andamento";
+  }
+}
+
+/**
+ * Um pedido pode ter mais de um envio (reetiquetagem, envio parcial). O que
+ * decide é o que importa para a pergunta: se algum voltou, voltou; se algum
+ * foi entregue, foi entregue; senão, o mais recente com código. Pura, para teste.
+ */
+export function escolherObjeto(objetos: ObjetoRastreado[]): ObjetoRastreado | null {
+  const comCodigo = objetos.filter((o) => o.codigo);
+  const ordem = ["devolvido", "em_devolucao", "entregue"];
+  for (const s of ordem) {
+    const o = comCodigo.find((x) => x.situacao === s);
+    if (o) return o;
+  }
+  return comCodigo[0] ?? objetos[0] ?? null;
+}
+
+/**
+ * O rastreio do pedido pela ferramenta `rastreio` do WMS, que já diz a
+ * situação (`devolvido`, `entregue`…) lendo a API dos Correios — inclusive a
+ * diferença entre "entregue ao destinatário" e "entregue ao remetente", que o
+ * código BDE sozinho não faz.
+ */
 export async function rastreioDoPedido(numero: string): Promise<RastreioDoPedido> {
-  const c = config();
   const pedido = `#${numero.replace("#", "")}`;
-  const texto = await chamarWms("get_order", { number: numero.replace("#", "") });
-  let r: { shipments?: Envio[] } | null = null;
+  const texto = await chamarWms("rastreio", { pedidos: [pedido] });
+  let r: { objetos?: ObjetoRastreado[] } | null = null;
   try {
     r = JSON.parse(texto);
   } catch {
-    r = null;
+    // Erro do WMS vem como texto; sobe para quem chamou tratar como "sem leitura".
+    throw new Error(`WMS: ${texto.slice(0, 160)}`);
   }
-  if (!r?.shipments) return { pedido, destino: "nao_encontrado", codigo: null, descricao: null, quando: null };
-  // O envio mais recente é o que vale: reetiquetagem cria outro.
-  const e = [...r.shipments].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-  if (!e) return { pedido, destino: "sem_rastreio", codigo: null, descricao: null, quando: null };
+  const o = escolherObjeto(r?.objetos ?? []);
+  if (!o) return { pedido, destino: "nao_encontrado", codigo: null, descricao: null, quando: null };
   return {
     pedido,
-    destino: destinoDoEnvio(e),
-    codigo: e.tracking_code ?? null,
-    descricao: e.tracking_status_description ?? null,
-    quando: e.tracking_last_event_at ?? null,
+    destino: destinoDaSituacao(o.situacao, o.codigo),
+    codigo: o.codigo ?? null,
+    descricao: o.eventos?.[0]?.descricao ?? null,
+    quando: o.devolvido_em ?? o.entregue_em ?? o.eventos?.[0]?.data ?? null,
   };
 }

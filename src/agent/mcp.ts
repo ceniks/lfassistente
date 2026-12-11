@@ -64,9 +64,10 @@ export function mcpServers() {
 export const allowedTools = [
   'mcp__atendepro__*',
   'mcp__cortepro__*',
-  // Do WMS só pedido e resumo: a leitura livre de tabelas alcança a de
-  // configurações, que guarda as credenciais dos Correios.
-  'mcp__wms__get_order',
-  'mcp__wms__wms_summary',
+  // Do WMS, as consultas prontas (a consulta genérica de tabelas fica de fora).
+  'mcp__wms__buscar_pedido',
+  'mcp__wms__rastreio',
+  'mcp__wms__visao_geral',
+  'mcp__wms__listar_devolucoes',
   'mcp__loja__*',
 ];

@@ -39,3 +39,21 @@ describe("ao remetente conferido no rastreio", () => {
     expect(notaDoReenvio({ pedido: "#151217", destino: "entregue", codigo: "X", descricao: "", quando: "2026-12-08T15:00:00+00:00" })).toContain("entregue à cliente* em 08/12");
   });
 });
+
+import { destinoDaSituacao, escolherObjeto } from "../src/data/wms.js";
+describe("ferramenta rastreio do WMS (11/12)", () => {
+  it("#146040: situação devolvido", () => {
+    expect(destinoDaSituacao("devolvido", "AE156136165BR")).toBe("devolvido");
+  });
+  it("#150490: aguardando retirada é andamento; sem código é sem rastreio", () => {
+    expect(destinoDaSituacao("aguardando_retirada", "AE246074186BR")).toBe("em_andamento");
+    expect(destinoDaSituacao("sem_rastreio", null)).toBe("sem_rastreio");
+  });
+  it("com dois envios, o que tem código e o que voltou decidem", () => {
+    const o = escolherObjeto([
+      { pedido: "#150490", codigo: "AE246074186BR", situacao: "aguardando_retirada" },
+      { pedido: "#150490", codigo: null, situacao: "sem_rastreio" },
+    ]);
+    expect(o?.codigo).toBe("AE246074186BR");
+  });
+});
